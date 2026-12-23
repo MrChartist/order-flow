@@ -19,6 +19,8 @@ interface FlowBoardProps {
   layout: FlowLayout;
   /** The status line, set in the chart's head on a desktop and above the board elsewhere. */
   status: ReactNode;
+  /** Sample cards in the big slots while futures load. Never on a live source: an invented build-up there could be traded on. */
+  samples?: boolean;
 }
 
 /** The head row above the chart on a desktop; the chart's zero rule is placed from it, level with the divider. */
@@ -36,7 +38,7 @@ const CHART_TITLE: Record<MarketFlow['window'], string> = { day: 'Through the da
  * The board holds the focus controller: tiles, lines, sectors, cards and the
  * detail all talk through it, and none of them re-renders the board.
  */
-export function FlowBoard({ flow, settings, layout, status }: FlowBoardProps) {
+export function FlowBoard({ flow, settings, layout, status, samples = true }: FlowBoardProps) {
   const focus = useMemo(() => new FlowFocus(), []);
   const [panel, setPanel] = useState<Panel>('chart');
   const [chartRef, chartBox] = useBox<HTMLDivElement>();
@@ -63,7 +65,7 @@ export function FlowBoard({ flow, settings, layout, status }: FlowBoardProps) {
     return (
       <FlowFocusContext.Provider value={focus}>
         <div className="mf-board" data-layout="diagram" data-window={flow?.window} ref={attach} onClick={onClick}>
-          {flow ? <FlowDiagram key={flow.window} flow={flow} settings={settings} status={status} /> : <DiagramSkeleton status={status} />}
+          {flow ? <FlowDiagram key={flow.window} flow={flow} settings={settings} status={status} samples={samples} /> : <DiagramSkeleton status={status} />}
         </div>
       </FlowFocusContext.Provider>
     );
@@ -80,7 +82,7 @@ export function FlowBoard({ flow, settings, layout, status }: FlowBoardProps) {
     </div>
   );
   const half = (side: 'bullish' | 'bearish') => (flow
-    ? <FlowHalf key={`${side}:${flow.window}`} side={side} stocks={flow[side]} featured={flow.featured[side].slice(0, 2)} holding={flow.featured[side].length === 0 && flow.futures.pending > 0}
+    ? <FlowHalf key={`${side}:${flow.window}`} side={side} stocks={flow[side]} featured={flow.featured[side].slice(0, 2)} holding={samples && flow.featured[side].length === 0 && flow.futures.pending > 0}
       floorPct={flow.floorPct} total={flow[side].length} />
     : <SkeletonHalf side={side} />);
   const sectors = flow ? <FlowSectors sectors={flow.sectors} split={desktop} flow={desktop ? flow : undefined} /> : <div className="mf-sectors is-skeleton" aria-hidden="true" />;

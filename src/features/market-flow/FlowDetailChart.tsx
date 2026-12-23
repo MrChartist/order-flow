@@ -105,11 +105,13 @@ export default function FlowDetailChart({ stock, bars, span, theme, signals }: F
     if (!held || !bars.length) return;
     const first = bars[0].at;
     const width = span * 60_000;
+    // On a phone the words would lie over each other; the arrows stay, and Radar has the words.
+    const narrow = (host.current?.clientWidth ?? 0) < 480;
     held.markers.setMarkers([...signals].reverse().map(signal => ({
       // A moment is stamped at its minute's end.
       time: seconds(first + Math.floor((signal.at - 60_000 - first) / width) * width),
       position: signal.tone === 'up' ? 'belowBar' as const : 'aboveBar' as const,
-      shape: signal.tone === 'up' ? 'arrowUp' as const : 'arrowDown' as const, text: MARK[signal.kind],
+      shape: signal.tone === 'up' ? 'arrowUp' as const : 'arrowDown' as const, text: narrow ? '' : MARK[signal.kind],
     })));
   }, [signals, span, bars.length, stock.symbol, theme, hasDelta]);
 

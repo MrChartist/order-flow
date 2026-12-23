@@ -16,7 +16,7 @@ Bulls rise above the zero line, bears fall below it, and every name runs on its 
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-16d98a.svg)](LICENSE)
 ![Node 22.18+](https://img.shields.io/badge/node-%E2%89%A522.18-informational.svg)
 ![No keys needed](https://img.shields.io/badge/keys-none%20needed-000000.svg)
-![217 underlyings](https://img.shields.io/badge/F%26O%20underlyings-217-22A34A.svg)
+![232 underlyings](https://img.shields.io/badge/F%26O%20underlyings-232-22A34A.svg)
 
 **[Quick start](#quick-start)** · **[What you get](#what-you-get)** · **[Real NSE data](#the-nse-archive-real-sessions-with-no-keys)** · **[Connect any API](#connect-any-api)** · **[Guide on mrchartist.com](https://mrchartist.com/open-source/order-flow)**
 
@@ -39,11 +39,13 @@ Bulls rise above the zero line, bears fall below it, and every name runs on its 
 
 An option chain shows you one stock. A heatmap shows you a colour. **Order Flow shows you the whole F&O market moving at once,** and tells you *why* each name stands where it does.
 
-- **The whole market in one picture.** About 217 underlyings, each drawn from 0% at the open. The biggest movers are named; the rest form the crowd you can read at a glance.
+- **The whole market in one picture.** About 230 underlyings, each drawn from 0% at the open. The biggest movers are named; the rest form the crowd you can read at a glance.
 - **Futures, not just price.** Price and open interest together give every name its build-up: long build-up, short covering, short build-up or long unwinding.
 - **Where option writers stand.** Open interest by strike gives each name its support, its resistance and the zone where fresh positions were added.
 - **A reason for every rank.** Pin any stock and see five checks of conviction: positions opened with the move, spot agrees, the last hour agrees, option writers lean the same way, the sector agrees.
 - **Real data, no keys, any hour.** Build a session from NSE's own archive in one command, replay two recorded days, or run the simulated market. Plug in your own feed when you are ready.
+- **Live, tick by tick.** With your Dhan account the board moves as trades happen, not once a minute.
+- **Nothing missed.** The radar lists every open-interest surge, fast move, volume burst and broken level as it happens; the time machine takes the whole board back to any minute of the day.
 - **Yours, on your computer.** A private server that only your machine can reach, an open codebase you can read, change and extend.
 
 ## Quick start
@@ -62,6 +64,8 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
 | The latest real session from the exchanges' archive | `npm run fetch:nse`, then `npm run dev:archive` |
 | A real day recorded minute by minute (30 Oct 2026) | `npm run dev:recorded` |
 | The simulated market (always moving, priced near real levels) | `npm run dev` |
+| Live data from your Dhan account | `MF_PROVIDER=dhan` (see [Live with Dhan](#live-with-dhan)) |
+| Any of 41 brokers through API Bridge | `MF_PROVIDER=bridge` (see [API Bridge](#any-of-41-brokers-through-api-bridge)) |
 | Your own data feed | `MF_PROVIDER=http` (see [Connect any API](#connect-any-api)) |
 | One production process (API and page together) | `npm run build && npm start` → http://127.0.0.1:8787 |
 
@@ -75,7 +79,7 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
     </td>
     <td width="50%" valign="top">
       <h3>A stock in full</h3>
-      Click any tile: 5-minute candles, support and resistance from the option chain, the open-interest zone, the build-up and five checks of conviction, in plain words.
+      Click any tile for the short reading, then <b>Full chart</b>: candles with VWAP, volume, open interest and buys less sells, the put and call walls, max pain, PCR, the priced-in move and the option ladder.
     </td>
   </tr>
   <tr>
@@ -90,6 +94,16 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <h3>Screener and radar</h3>
+      The same market as a table you can sort, filter and save as CSV, and as a list of what just happened, with desktop alerts for the stocks you star.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Time machine</h3>
+      Drag the line under the board to any minute of the session, or press play and watch the day build up. Read the day, the last hour or the last 15 minutes.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <h3>Nifty 50 or All F&amp;O</h3>
       One switch between the NIFTY 50 constituents and every F&amp;O underlying, with sector medians and the spread of the day.
     </td>
@@ -100,22 +114,30 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
   </tr>
 </table>
 
-![A pinned stock: 5-minute candles, support and resistance, the open-interest zone and why it ranks where it does](docs/order-flow-detail.webp)
+![A stock in full: candles, open interest, the put and call walls, the option ladder and why it ranks where it does](docs/order-flow-detail.webp)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/order-flow-screener.webp" alt="The screener: every name in one sortable table"></td>
+    <td width="50%"><img src="docs/order-flow-radar.webp" alt="The radar: what happened, newest first"></td>
+  </tr>
+</table>
 
 ## How it works
 
 ```
   a provider              the server                         the page
 ┌──────────────┐   ┌──────────────────────────────┐   ┌───────────────────────────┐
-│ demo         │   │ every minute: each name's    │   │ chart · tunnels · tiles   │
-│ NSE archive  │──▶│ option chain → market file   │──▶│ cards · sectors · spread  │
-│ recorded     │   │ on demand: futures, 1-minute │   │ redrawn as each minute    │
-│ any JSON API │   │ candles, kept for a minute   │   │ lands                     │
-│ your broker  │   └──────────────────────────────┘   └───────────────────────────┘
-└──────────────┘          127.0.0.1 only                 reads only its own server
+│ demo         │   │ every minute: each name's    │   │ board · screener · radar  │
+│ NSE archive  │──▶│ option chain → market file   │──▶│ detail · time machine     │
+│ Dhan, Bridge │   │ all futures in one file,     │   │ redrawn as each trade or  │
+│ any JSON API │   │ then only what changed; live │   │ minute lands              │
+│ your broker  │   │ ticks pushed to the page     │   │                           │
+└──────────────┘   └──────────────────────────────┘   └───────────────────────────┘
+                          127.0.0.1 only                 reads only its own server
 ```
 
-A provider answers three questions (expiries, an option chain, futures). The server reads every underlying, builds one compact market file a minute and serves futures on demand. The page ranks each name by its futures move, reads its build-up and levels, and draws the board. No key ever reaches the browser.
+A provider answers three questions (expiries, an option chain, futures). The server reads every underlying, builds one compact market file a minute, keeps all futures ready in one compressed file and, from a live source, pushes each change to the page. The page ranks each name by its futures move, reads its build-up and levels, and draws the board. No key ever reaches the browser.
 
 ## Your to-do list
 
@@ -132,7 +154,7 @@ Pick how far you want to go. Each step stands on its own.
 
 **3. Use your own live data**
 - [ ] `cp .env.example .env`
-- [ ] Any JSON API: set `MF_PROVIDER=http` and `MF_HTTP_BASE_URL` (see [Connect any API](#connect-any-api)); or Upstox (`upstox`, plus `UPSTOX_ACCESS_TOKEN`); or write a full adapter with [PROVIDERS.md](PROVIDERS.md) and its ready-made prompt for an AI coding assistant
+- [ ] Any JSON API: set `MF_PROVIDER=http` and `MF_HTTP_BASE_URL` (see [Connect any API](#connect-any-api)); or Dhan (`dhan`, see [Live with Dhan](#live-with-dhan)); or [API Bridge](#any-of-41-brokers-through-api-bridge) (`bridge`); or Upstox (`upstox`, plus `UPSTOX_ACCESS_TOKEN`); or write a full adapter with [PROVIDERS.md](PROVIDERS.md) and its ready-made prompt for an AI coding assistant
 - [ ] `npm run check:provider` and fix anything marked `FIX`
 - [ ] `npm run dev`: the status line now names your source
 
@@ -150,7 +172,7 @@ Pick how far you want to go. Each step stands on its own.
 
 | Part | What it shows |
 |---|---|
-| **Status line** (top left) | The data source (`Demo market · live`, `Upstox`, …), how the market splits (`63 up · 91 flat · 58 down of 217`) and the time the board stands for. While futures are still being read it says `Updating · futures 84 of 217`. |
+| **Status line** (top left) | The data source (`Demo market · live`, `Upstox`, …), how the market splits (`70 up · 92 flat · 65 down of 227`) and whether the board is live, replaying or looking back at an earlier minute. |
 | **Spread strip** | Every underlying as a dot, placed by its move: the shape of the day at a glance. NIFTY is the diamond. |
 | **Chart** | Each name's futures move through the session, from 0% at the open. Bold lines are the biggest movers each side; the white dotted line is NIFTY. A name whose future has not been read yet runs dashed from the open to its spot move until it lands. |
 | **Sector pills** | Each sector's median move, leader at the top, laggard at the bottom; the small bar under each is its up/flat/down split. Hover one to light its stocks. |
@@ -160,7 +182,12 @@ Pick how far you want to go. Each step stands on its own.
 | **Tall tiles** | The strongest readings each side, with option open interest by strike around spot (puts left, calls right). |
 | **Big cards** | The same names in full: the move, the futures price, conviction (how many checks hold), support, resistance and the zone where open interest was added, with 5-minute candles. |
 | **Hover / click** | Hover any tile, card or line to light its path and open its detail; click to pin it. |
-| **Nifty 50 / All F&O** | The universe: the NIFTY 50 constituents (`src/features/market-flow/nifty50.ts`) or all ~217 F&O underlyings. Remembered per browser. |
+| **Nifty 50 / All F&O** | The universe: the NIFTY 50 constituents (`src/features/market-flow/nifty50.ts`) or all 232 F&O underlyings. Remembered per browser. |
+| **Board / Screener / Radar** | Three views of the same market. Radar's number is what happened in the last 15 minutes. |
+| **Day / 1h / 15m** | The window every move and build-up is measured over. |
+| **Search** | `Ctrl K`, `⌘K` or `/`: type a few letters, Enter opens the full detail. |
+| **Star** | Puts a stock on your watchlist, kept in this browser. Radar can show only those, and alert you on them. |
+| **Time line** (bottom) | Any earlier minute of the session: drag it, or press play. **Latest** returns to now. Option levels are always the latest reading. |
 | **Theme switch** | White (the default) or dark; your choice is remembered. |
 
 Build-up, from a future's price and open interest together:
@@ -182,6 +209,8 @@ The page reads only from its own server. Where the server gets its numbers is a 
 | NSE archive | `archive` | Built in. Real sessions from the exchanges' public F&O bhavcopy (`npm run fetch:nse`; 6 Nov 2026 ships with the repo), replayed live. `npm run dev:archive`. |
 | Recorded sessions | `recorded` | Built in. Real sessions (29 and 30 Oct 2026 ship with the repo) replayed live, minute by minute. `npm run dev:recorded`. |
 | Any JSON API | `http` | Built in. Point `MF_HTTP_BASE_URL` at any API; reshape its JSON with an optional map file. See [Connect any API](#connect-any-api). |
+| Dhan | `dhan` | Built in and checked against a live account. Live ticks for every future, option quotes in batches. See [Live with Dhan](#live-with-dhan). |
+| API Bridge | `bridge` | Built in; checked against the Bridge's demo mode only. See [API Bridge](#any-of-41-brokers-through-api-bridge). |
 | Upstox | `upstox` | Written against Upstox's documented API; verify it with your token (see [PROVIDERS.md](PROVIDERS.md)). |
 | Your broker | `<id>` | Copy `server/providers/template.mjs` and follow [PROVIDERS.md](PROVIDERS.md). |
 
@@ -215,6 +244,33 @@ The demo market reads its price levels from the newest session on disk, so after
 ### Recorded sessions
 
 `data/recorded/` holds two real sessions, Thursday 29 and Friday 30 October 2026: every underlying's near and next-month futures, minute by minute with open interest, and its option chain. The `recorded` provider replays one in real time from 09:20 to 15:30 and round again (`MF_RECORDED_DATE` picks the day; the newest by default), so every move, build-up and candle on the board is that day's real one. The chains are a single snapshot taken after Friday's close, shared by both days; each chain's spot follows the day's futures. Where the data came from and its terms: [data/recorded/README.md](data/recorded/README.md). Record your own days with `npm run record`.
+
+### Live with Dhan
+
+You need a Dhan account with the Data APIs plan.
+
+```bash
+cp .env.example .env
+# set MF_PROVIDER=dhan, DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN
+npm run build && npm start      # http://127.0.0.1:8787
+```
+
+- **Live.** Every future streams over one WebSocket and the page is updated twice a second. If the socket is refused, quotes are read every couple of seconds instead, and the status line says so. Dhan allows few sockets per account: other tools using yours may push this one out.
+- **First start.** The board is up in a few seconds. The day's earlier minutes take three to five minutes to fill in. They are kept on disk: a restart shows them at once and checks them in the background.
+- **Options.** Strikes near the money, and those with heavy open interest, are read every minute; the far ones take turns.
+- **Buys and sells.** Counted from the live trades since the server started. Dhan has no history of them, so start the server before 09:15 to have the whole day.
+- **The token lasts a day.** When it runs out the page tells you; paste a new one into `.env` and restart.
+- **Market data only.** Nothing here can place an order or read your funds.
+
+### Any of 41 brokers through API Bridge
+
+[API Bridge](https://github.com/MrChartist/Api-Bridge) is a separate local program that signs in to your broker and gives every tool one API. Start it, connect a broker there, then:
+
+```bash
+MF_PROVIDER=bridge npm run dev      # MCB_URL and MCB_API_KEY in .env if yours are not the defaults
+```
+
+Order Flow only calls its HTTP API for market data. Prices are read in batches every minute; option chains are renewed in turn, as fast as your broker's limit allows, so where that is low, support and resistance can be some minutes old. Shorten `public/underlyings.json` to the names you follow to speed that up. If a broker gives no open-interest history, the day's build-up is left out, not guessed.
 
 ### Connecting a broker
 
@@ -256,7 +312,7 @@ Copy `.env.example` to `.env`.
 
 | Variable | Default | Used by |
 |---|---|---|
-| `MF_PROVIDER` | `demo` | Server: which provider feeds the board (`demo`, `archive`, `recorded`, `http`, `upstox`, …) |
+| `MF_PROVIDER` | `demo` | Server: which provider feeds the board (`demo`, `archive`, `recorded`, `dhan`, `bridge`, `http`, `upstox`, …) |
 | `MF_RECORDED_DATE` | newest | Server: the recorded day to replay |
 | `MF_ARCHIVE_DATE` | newest | Server: the archive day to replay (`npm run fetch:nse` builds them) |
 | `MF_HTTP_BASE_URL` | | `http` provider: your API (see [Connect any API](#connect-any-api) for the other `MF_HTTP_*` settings) |
@@ -265,6 +321,9 @@ Copy `.env.example` to `.env`.
 | `MF_BASIC_AUTH` | | Server: `user:password` puts every route behind a password |
 | `MF_CORS_ORIGIN` | | Server: one other origin allowed to read the API |
 | `MF_DATA_DIR` | `server/data` | Server: today's minute snapshots, for the 15m and 1h windows |
+| `DHAN_CLIENT_ID`, `DHAN_ACCESS_TOKEN` | | Dhan provider |
+| `DHAN_FEED` | `on` | Dhan provider: `off` reads quotes instead of the live socket |
+| `MCB_URL`, `MCB_API_KEY` | `http://127.0.0.1:4300` | API Bridge provider |
 | `UPSTOX_ACCESS_TOKEN` | | Upstox provider |
 | `VITE_API_BASE` | same origin | Page: only when the page is hosted apart from the server |
 
@@ -277,6 +336,8 @@ All responses are JSON. The page uses these; so can anything else.
 | `GET /api/status` | `{ provider: { id, label, alwaysLive }, ready, clock, session, market: { at, date, series }, lastBuild, lastError, universe }` |
 | `GET /api/market` | The market file: every underlying's nearest-expiry option chain in a compact form (schema 1, see `server/marketFile.mjs`). Rebuilt every minute while the market moves. `503` until the first build. |
 | `GET /api/market/<date>/<HHMM>` | An earlier minute of today's market file. |
+| `GET /api/futures?since=<version>` | Every underlying's futures in one packed file (`unpackSeries` in `src/lib/futuresSeries.ts` reads it); with `since`, only what changed after that version. |
+| `GET /api/stream` | Server-sent events: `ticks` (live prices, only what moved), `market` (a new market file is ready), `feed` (state of the live connection). |
 | `GET /api/futures/<SYMBOL>?session=YYYY-MM-DD` | `{ symbol, session, months: [{ date, prevClose, prevOi, candles: [{ at, close, oi }] }] }`, nearest month first. |
 
 ## Security
@@ -308,18 +369,23 @@ npm run dev:web          # the page only, if the server is already running
 ```
 server/
   index.mjs              the server: collector, API routes, static hosting
+  futuresBoard.mjs       all futures in one file, then only the changes
   marketFile.mjs         chains → the market file the page reads
   checkProvider.mjs      npm run check:provider
   providers/
     types.mjs            the provider contract
     demo.mjs             the built-in demo market
     recorded.mjs         replays recorded and archive sessions
+    dhan.mjs             Dhan: quotes, history, option batches
+    dhanFeed.mjs         Dhan's live WebSocket feed
+    bridge.mjs           API Bridge client
     http.mjs             any JSON API, by settings and an optional map
     upstox.mjs           Upstox adapter
     template.mjs         start here for another broker
 src/
   features/market-flow/  the board: page, diagram, tiles, cards, model, feed
   features/options-scanner/  the market-file model and futures maths it builds on
+  vendor/lite-charts/    Chartist Lite, the chart in the detail (Apache-2.0)
   lib/marketSession.ts   NSE/BSE sessions and holidays, shared with the server
 public/
   underlyings.json       the F&O universe: symbol, lot, kind, sector

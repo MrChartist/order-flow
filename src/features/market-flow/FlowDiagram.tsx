@@ -39,6 +39,8 @@ interface FlowDiagramProps {
   flow: MarketFlow;
   settings: Pick<FlowSettings, 'named' | 'lines'>;
   status: ReactNode;
+  /** See FlowBoard. */
+  samples?: boolean;
 }
 
 const PAD = 12;
@@ -112,17 +114,17 @@ function featureBoxes(layout: Layout, side: 'bullish' | 'bearish'): Array<{ tall
   });
 }
 
-export const FlowDiagram = memo(function FlowDiagram({ flow, settings, status }: FlowDiagramProps) {
+export const FlowDiagram = memo(function FlowDiagram({ flow, settings, status, samples = true }: FlowDiagramProps) {
   const [boardRef, box] = useBox<HTMLDivElement>();
   const ready = box.width > 900 && box.height > 300;
   return (
     <div className="mf-dg" ref={boardRef}>
-      {ready ? <DiagramBody flow={flow} settings={settings} status={status} W={box.width} H={box.height} /> : <div className="mf-skel is-diagram" aria-hidden="true" />}
+      {ready ? <DiagramBody flow={flow} settings={settings} status={status} samples={samples} W={box.width} H={box.height} /> : <div className="mf-skel is-diagram" aria-hidden="true" />}
     </div>
   );
 });
 
-function DiagramBody({ flow, settings, status, W, H }: FlowDiagramProps & { W: number; H: number }) {
+function DiagramBody({ flow, settings, status, samples, W, H }: FlowDiagramProps & { W: number; H: number }) {
   const focus = useFlowFocus();
   // Motion (owner, 26 Oct 2026: bring OrderBlock's animation in, in our
   // theme): a halo at the origin, comets along the lead paths, a breathing
@@ -142,7 +144,7 @@ function DiagramBody({ flow, settings, status, W, H }: FlowDiagramProps & { W: n
   const sides = useMemo(() => (['bullish', 'bearish'] as const).map(side => {
     const real = flow.featured[side].slice(0, layout.perHalf);
     // While the futures are read, demo cards on the side's real leaders hold the slots, with their own paths.
-    const demo = real.length === 0 && flow.futures.pending > 0;
+    const demo = Boolean(samples) && real.length === 0 && flow.futures.pending > 0;
     const featured = demo ? demoFeatured(flow[side], side, layout.perHalf) : real;
     const lead = new Set(featured.map(stock => stock.symbol));
     const rest = flow[side].filter(stock => !lead.has(stock.symbol));
@@ -151,7 +153,7 @@ function DiagramBody({ flow, settings, status, W, H }: FlowDiagramProps & { W: n
     const shown = Math.min(rest.length, rows * 3);
     const { boxes } = smallBoxes(layout, side, shown);
     return { side, demo, featured, shownList: rest.slice(0, shown), boxes, features: featureBoxes(layout, side) };
-  }), [flow, layout]);
+  }), [flow, layout, samples]);
   // Who has a card on the board: only they get a path to a card.
   const carded = useMemo(() => new Set(sides.flatMap(({ shownList, featured }) => [...shownList, ...featured].map(stock => stock.symbol))), [sides]);
 

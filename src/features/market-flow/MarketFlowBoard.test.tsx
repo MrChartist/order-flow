@@ -98,6 +98,13 @@ describe('the desktop board', () => {
     expect(container.querySelector('.mf-card.is-holding')).toBeNull();
   });
 
+  it('never shows sample cards on a live source', () => {
+    const flow = build(4, 3, { featured: { bullish: [], bearish: [] }, futures: { read: 2, unavailable: 0, failed: 0, pending: 5, total: 7, latestAt: null }, provisional: true });
+    const { container } = render(<FlowBoard flow={flow} settings={{ named: 5, lines: 'all' }} layout="desktop" status={null} samples={false} />);
+    expect(container.querySelectorAll('.mf-tile').length).toBeGreaterThan(0);
+    expect(container.querySelector('.is-demo')).toBeNull();
+  });
+
   it('says so plainly when a side is empty', () => {
     render(board(build(0, 3), 'desktop'));
     expect(screen.getByText('None up more than 0.5%')).toBeInTheDocument();

@@ -1,7 +1,7 @@
 import zlib from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The server is plain JavaScript.
-import { aggressor, parsePackets, reconnectWait } from './providers/dhanFeed.mjs';
+import { aggressor, createDhanFeed, parsePackets, reconnectWait } from './providers/dhanFeed.mjs';
 // @ts-expect-error The server is plain JavaScript.
 import { candlesFromChart, mergeCandles, restatedBy, unwrapOi } from './providers/dhan.mjs';
 // @ts-expect-error The server is plain JavaScript.
@@ -102,3 +102,35 @@ describe('the wire', () => {
   });
 });
 
+
+describe('a dropped feed', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('says so, connects again, subscribes again and is live from the first packet', () => {
+    vi.useFakeTimers();
+    const sockets: Array<{ sent: string[]; readyState: number; onopen(): void; onmessage(e: { data: unknown }): void; onclose(): void }> = [];
+    vi.stubGlobal('WebSocket', class {
+      sent: string[] = [];
+      readyState = 1;
+      constructor() { sockets.push(this as never); }
+      send(text: string) { this.sent.push(text); }
+      close() { (this as unknown as { onclose(): void }).onclose(); }
+    });
+    const states: string[] = [];
+    const feed = createDhanFeed({
+      credentials: () => ({ clientId: '1', token: 't' }), groups: () => [{ mode: 21, instruments: [['NSE_FNO', 7]] }],
+      onPacket: () => {}, onState: (state: string) => { if (states.at(-1) !== state) states.push(state); },
+    });
+    const packet = full(7);
+    const data = packet.buffer.slice(packet.byteOffset, packet.byteOffset + packet.length);
+    sockets[0].onopen(); sockets[0].onmessage({ data });
+    sockets[0].onclose();
+    expect(states).toEqual(['live', 'reconnecting']);
+    vi.advanceTimersByTime(5_000);
+    expect(sockets).toHaveLength(2);
+    sockets[1].onopen(); sockets[1].onmessage({ data });
+    expect(sockets[1].sent).toEqual(sockets[0].sent);
+    expect(states).toEqual(['live', 'reconnecting', 'live']);
+    feed.stop();
+  });
+});

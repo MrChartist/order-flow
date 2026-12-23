@@ -72,6 +72,8 @@ const UNIVERSES: Array<{ value: FlowUniverse; label: string; title: string }> = 
 ];
 
 /** The wordmark: Order Flow in the website's heading face, the Mr. Chartist dot, and who made it. */
+/** Sources that replay or simulate: only there may sample cards stand in while futures load. */
+const SAMPLED = new Set(['demo', 'recorded', 'archive']);
 const BRAND = (
   <a className="mf-brand" href="https://mrchartist.com/open-source/order-flow" target="_blank" rel="noreferrer" aria-label="Order Flow by Mr. Chartist">
     <span className="mf-brand__dot" aria-hidden="true" />
@@ -150,7 +152,7 @@ export function MarketFlowPage({ universe }: MarketFlowPageProps) {
         <h1 className="is-visually-hidden">Order Flow</h1>
         <section className="ui-pagebar oi-design ui-flow-pagebar" aria-label="Workspace controls">{BRAND}<div className="ui-pagebar__actions">{pageActions}</div></section>
         {!fits && <div className="mf-tools">{views}{windows}</div>}
-        {view === 'board' || !flow ? <FlowBoard key={scope} flow={flow} settings={CHART} layout={layout} status={status} /> : (
+        {view === 'board' || !flow ? <FlowBoard key={scope} flow={flow} settings={CHART} layout={layout} status={status} samples={SAMPLED.has(read.provider?.id ?? '')} /> : (
           <div className="mf-board mf-sheet">
             <div className="mf-sheet__status">{status}</div>
             {view === 'screener' ? <FlowScreener flow={flow} onOpen={openDetail} /> : <FlowRadar signals={signals} onOpen={openDetail} alerts={alerts} onAlerts={on => void askAlerts(on)} />}
