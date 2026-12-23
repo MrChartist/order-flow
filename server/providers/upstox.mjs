@@ -1,9 +1,9 @@
 /**
  * Upstox (https://upstox.com/developer/api-documentation/).
  *
- * STATUS: written against Upstox's documented v2/v3 REST API, not yet run
- * against a live account. The first person to run it should work through the
- * "Verify" list in PROVIDERS.md and fix anything marked TODO below.
+ * STATUS: `npm run check:provider` passed on a live account (mohan9a, Dec 2026).
+ * Under Upstox's limits the whole market takes some minutes to go round; a
+ * shorter public/underlyings.json is read every minute.
  *
  * Setup:
  *   MF_PROVIDER=upstox
@@ -20,6 +20,7 @@
  *                (an earlier session); the previous close and OI from daily candles.
  */
 import { gunzipSync } from 'node:zlib';
+import { getLatestTradingSessionDate } from '../../src/lib/marketSession.ts';
 
 const API = 'https://api.upstox.com';
 const INSTRUMENTS = [
@@ -119,17 +120,19 @@ export function createUpstoxProvider(universe) {
     async optionChain(u, expiry) {
       const { key } = entry(u.symbol);
       const q = encodeURIComponent(key);
-      const today = ymdIst(Date.now());
-      const closeKey = `${u.symbol}|${today}`;
+      // The session on show, not the date: on a Sunday the chain is Friday's, so the close before it is Thursday's.
+      const session = getLatestTradingSessionDate(new Date());
+      const start = Date.parse(`${session}T00:00:00+05:30`);
+      const closeKey = `${u.symbol}|${session}`;
       const [rows, daily] = await Promise.all([
         get(`/v2/option/chain?instrument_key=${q}&expiry_date=${expiry}`),
-        // The previous close is the newest daily candle before today, asked once a day; the spot comes with every chain.
+        // The previous close is the newest daily candle before the session, asked once a day; the spot comes with every chain.
         // A failed read only costs the previous close (asked again next minute), never the chain.
-        prevCloses.has(closeKey) ? null : get(`/v3/historical-candle/${q}/days/1/${ymdIst(Date.now() - DAY)}/${ymdIst(Date.now() - 15 * DAY)}`)
+        prevCloses.has(closeKey) ? null : get(`/v3/historical-candle/${q}/days/1/${ymdIst(start - DAY)}/${ymdIst(start - 15 * DAY)}`)
           .catch(error => { console.warn(String(error?.message || error)); return null; }),
       ]);
       // Candles arrive newest first as [time, open, high, low, close, volume, oi].
-      const last = daily?.candles?.find(c => String(c[0]).slice(0, 10) < today);
+      const last = daily?.candles?.find(c => String(c[0]).slice(0, 10) < session);
       if (daily) prevCloses.set(closeKey, last ? Number(last[4]) : null);
       const spot = Number(rows?.[0]?.underlying_spot_price);
       const prevClose = prevCloses.get(closeKey) ?? null;
@@ -183,7 +186,7 @@ export function createUpstoxProvider(universe) {
         const last = (daily?.candles ?? [])[0];
         if (last) prevDaily.set(dailyKey, last);
         const candles = (minute?.candles ?? [])
-          .map(c => ({ at: Date.parse(c[0]), close: Number(c[4]), oi: Number(c[6]) }))
+          .map(c => ({ at: Date.parse(c[0]), open: Number(c[1]), high: Number(c[2]), low: Number(c[3]), close: Number(c[4]), volume: Number(c[5]) || 0, oi: Number(c[6]) }))
           .filter(c => Number.isFinite(c.at) && c.close > 0 && Number.isFinite(c.oi))
           .sort((a, b) => a.at - b.at);
         return { date: expiry, prevClose: last ? Number(last[4]) : null, prevOi: last ? Number(last[6]) : null, candles };

@@ -43,7 +43,6 @@ export interface FlowSettings {
 
 /** The move a window must show before an underlying is called bullish or bearish rather than rangebound. */
 export const FLOOR_DEFAULT: Record<FlowWindow, number> = { day: 0.5, '1h': 0.3, '15m': 0.15 };
-export const NAMED_COUNTS = [3, 5, 8] as const;
 export const DEFAULT_FLOW_SETTINGS: FlowSettings = { window: 'day', scope: 'all', floorPct: null, named: null, lines: 'all' };
 /** How many underlyings each side shows as a large card. */
 export const FEATURED_PER_SIDE = 3;
@@ -55,7 +54,6 @@ export const FEATURED_PER_SIDE = 3;
 export const FEATURED_HOLD_SHARE = 0.9;
 /** The session the chart and the readings span ends at 15:30 IST: later candles are the closing session's. */
 export const SESSION_END_MINUTE = 15 * 60 + 30;
-export const WINDOW_LABEL: Record<FlowWindow, string> = { day: 'Day', '1h': '1 hour', '15m': '15 minutes' };
 export const WINDOW_SCOPE: Record<FlowWindow, string> = { day: 'since the previous close', '1h': 'over the last hour', '15m': 'over the last 15 minutes' };
 /** Minutes each window spans across the plane; the day is the whole session. */
 export const SCAN_MINUTES: Record<FlowWindow, number> = { day: 375, '1h': 60, '15m': 15 };
@@ -214,10 +212,6 @@ export interface FlowBuildOptions {
 
 export const BUCKET_SIDE: Record<FlowBucket, Exclude<FlowSide, 'rangebound'>> = {
   LONG_BUILD: 'bullish', SHORT_COVER: 'bullish', SHORT_BUILD: 'bearish', LONG_UNWIND: 'bearish',
-};
-/** Each side's buckets, positions opened first. */
-export const SIDE_BUCKETS: Record<Exclude<FlowSide, 'rangebound'>, FlowBucket[]> = {
-  bullish: ['LONG_BUILD', 'SHORT_COVER'], bearish: ['SHORT_BUILD', 'LONG_UNWIND'],
 };
 
 const INDEX_SECTOR = 'index';

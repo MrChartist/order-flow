@@ -56,24 +56,18 @@ What matters most for the board:
    - `prevClose`, `prevOi`: the previous session's daily candle;
    - `candles`: the session's 1-minute candles (the intraday endpoint for today, the historical endpoint for an earlier date), as `{ at: start ms, close, oi }`, ascending.
 8. **Units.** Convert paise to rupees, lots to units, ISO strings to epoch ms, and sort candles ascending (many APIs return newest first).
-9. **Rate limits.** The server reads about 220 chains a minute (8 at a time) and each underlying's futures every minute or two. Throttle inside your provider to the broker's limit (see the token bucket in `upstox.mjs`). If the limit is too low for the whole universe, use **Nifty 50** in the page, or cut `public/underlyings.json` down.
+9. **Rate limits.** The server reads about 220 chains a minute (8 at a time) and each underlying's futures every minute or two. Throttle inside your provider to the broker's limit (see `slot` in `upstox.mjs`). If the limit is too low for the whole universe, use **Nifty 50** in the page, or cut `public/underlyings.json` down.
 10. **Check it.** `MF_PROVIDER=<broker> npm run check:provider`, then fix every `FIX` line. Then `MF_PROVIDER=<broker> npm run dev`, open the page and confirm the status line names your broker.
 
 ## Verifying the Upstox adapter
 
-`upstox.mjs` follows Upstox's documentation but has not yet been run against a live account. With your token:
+`npm run check:provider` has passed on a live account (NIFTY, BANKNIFTY, HDFCBANK, RELIANCE, TCS). With your token:
 
 ```bash
 MF_PROVIDER=upstox UPSTOX_ACCESS_TOKEN=... npm run check:provider
 ```
 
-Things to confirm (each is marked `TODO` in the file where it applies):
-
-- [ ] The instrument files load, and `underlying_symbol` matches our symbols for indices (`NIFTY`, `BANKNIFTY`, `SENSEX`, …).
-- [ ] `/v2/option/chain` returns strikes for the nearest expiry; `market_data.oi` and `prev_oi` are in units.
-- [ ] `/v2/market-quote/quotes` gives `last_price` and `net_change` for the underlying (the previous close).
-- [ ] `/v3/historical-candle/intraday/.../minutes/1` returns today's 1-minute futures candles with OI; `/v3/historical-candle/.../minutes/1/<date>/<date>` returns an earlier session's.
-- [ ] The token bucket keeps under the account's rate limit with all 232 underlyings.
+Upstox limits each API to 25 requests a second, 250 a minute and 1,000 every 30 minutes. The adapter stays under all three, so the whole universe takes some minutes to go round; previous closes are read once a day.
 
 ## A prompt for your AI assistant
 

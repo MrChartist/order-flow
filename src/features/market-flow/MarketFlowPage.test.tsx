@@ -1,5 +1,4 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Underlying } from '@/lib/underlyings';
 import type { MarketFlow } from './marketFlowModel';
@@ -23,7 +22,7 @@ const empty: MarketFlow = {
 const nifty = { symbol: 'NIFTY', name: 'Nifty 50', apiKey: 'NSE:NIFTY50', lot: 65, kind: 'index', exch: 'NSE' } as Underlying;
 const reliance = { symbol: 'RELIANCE', name: 'Reliance', apiKey: 'NSE:RELIANCE', lot: 500, kind: 'stock', exch: 'NSE' } as Underlying;
 const suzlon = { symbol: 'SUZLON', name: 'Suzlon', apiKey: 'NSE:SUZLON', lot: 8000, kind: 'stock', exch: 'NSE' } as Underlying;
-const page = (universe: Underlying[] = []) => render(<MemoryRouter><MarketFlowPage universe={universe} /></MemoryRouter>);
+const page = (universe: Underlying[] = []) => render(<MarketFlowPage universe={universe} />);
 
 beforeEach(() => { localStorage.clear(); media.wide = false; media.phone = false; hook.flow = empty; hook.edge = null; });
 afterEach(cleanup);

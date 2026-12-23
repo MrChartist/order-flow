@@ -35,8 +35,6 @@ export function compressedTicks(reach: number, half: number, minPx = 22): number
   return out;
 }
 
-export interface GateRow { symbol: string; y: number }
-
 /**
  * Where each line lands in the tunnels. Every up line is squeezed into one
  * short band at the top (largest move first), every down line into one at the

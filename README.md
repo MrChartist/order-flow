@@ -18,7 +18,7 @@ Bulls rise above the zero line, bears fall below it, and every name runs on its 
 ![No keys needed](https://img.shields.io/badge/keys-none%20needed-000000.svg)
 ![232 underlyings](https://img.shields.io/badge/F%26O%20underlyings-232-22A34A.svg)
 
-**[Quick start](#quick-start)** · **[What you get](#what-you-get)** · **[Real NSE data](#the-nse-archive-real-sessions-with-no-keys)** · **[Connect any API](#connect-any-api)** · **[Guide on mrchartist.com](https://mrchartist.com/open-source/order-flow)**
+**[Quick start](#quick-start)** · **[What's new](#whats-new)** · **[What you get](#what-you-get)** · **[Real NSE data](#the-nse-archive-real-sessions-with-no-keys)** · **[Connect any API](#connect-any-api)** · **[Guide on mrchartist.com](https://mrchartist.com/open-source/order-flow)**
 
 </div>
 
@@ -69,6 +69,18 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
 | Your own data feed | `MF_PROVIDER=http` (see [Connect any API](#connect-any-api)) |
 | One production process (API and page together) | `npm run build && npm start` → http://127.0.0.1:8787 |
 
+## What's new
+
+December 2026:
+
+- **Live with Dhan.** Every future ticks over one WebSocket; the page updates twice a second.
+- **Any of 41 brokers** through [API Bridge](#any-of-41-brokers-through-api-bridge).
+- **Four views:** the board, a sortable **Screener**, **Options** (unusual activity across the market) and **Radar** (breadth through the day, and every surge, burst and broken level as it happens).
+- **A stock in full:** candles with VWAP, volume and open interest, the put and call walls, and the option ladder.
+- **Time machine**, search (`Ctrl K`), a watchlist, desktop alerts and CSV files.
+- **Quicker.** On screen in about a second, and only what changed is redrawn.
+- **Upstox** stays under its rate limits, and `npm run dev` works on Windows with Node in `Program Files`.
+
 ## What you get
 
 <table>
@@ -94,8 +106,8 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>Screener, options and radar</h3>
-      The same market as a table you can sort, filter and save as CSV; every option contract, with the unusual ones first; and a list of what just happened, with desktop alerts for the stocks you star.
+      <h3>Screener and radar</h3>
+      The same market as a table you can sort, filter and save as CSV; and breadth through the day over a list of what just happened, with desktop alerts for the stocks you star.
     </td>
     <td width="50%" valign="top">
       <h3>Time machine</h3>
@@ -104,22 +116,30 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <h3>Unusual options</h3>
+      Every option traded today, across the market. See what traded many times its open interest, where money is opening or closing positions, and who was likely behind it.
+    </td>
+    <td width="50%" valign="top">
       <h3>Nifty 50 or All F&amp;O</h3>
       One switch between the NIFTY 50 constituents and every F&amp;O underlying, with sector medians and the spread of the day.
     </td>
-    <td width="50%" valign="top">
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
       <h3>Made to look at</h3>
       White and dark themes, a phone layout, company logos on every tile, and the Mr. Chartist website's own type.
     </td>
   </tr>
 </table>
 
+![Options: every contract traded today, unusual volume first](docs/order-flow-options.webp)
+
 ![A stock in full: candles, open interest, the put and call walls, the option ladder and why it ranks where it does](docs/order-flow-detail.webp)
 
 <table>
   <tr>
     <td width="50%"><img src="docs/order-flow-screener.webp" alt="The screener: every name in one sortable table"></td>
-    <td width="50%"><img src="docs/order-flow-radar.webp" alt="The radar: what happened, newest first"></td>
+    <td width="50%"><img src="docs/order-flow-radar.webp" alt="The radar: breadth through the day, and what happened, newest first"></td>
   </tr>
 </table>
 
@@ -128,8 +148,8 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
 ```
   a provider              the server                         the page
 ┌──────────────┐   ┌──────────────────────────────┐   ┌───────────────────────────┐
-│ demo         │   │ every minute: each name's    │   │ board · screener · radar  │
-│ NSE archive  │──▶│ option chain → market file   │──▶│ detail · time machine     │
+│ demo         │   │ every minute: each name's    │   │ board, screener, options, │
+│ NSE archive  │──▶│ option chain → market file   │──▶│ radar, detail, time line; │
 │ Dhan, Bridge │   │ all futures in one file,     │   │ redrawn as each trade or  │
 │ any JSON API │   │ then only what changed; live │   │ minute lands              │
 │ your broker  │   │ ticks pushed to the page     │   │                           │
@@ -183,7 +203,8 @@ Pick how far you want to go. Each step stands on its own.
 | **Big cards** | The same names in full: the move, the futures price, conviction (how many checks hold), support, resistance and the zone where open interest was added, with 5-minute candles. |
 | **Hover / click** | Hover any tile, card or line to light its path and open its detail; click to pin it. |
 | **Nifty 50 / All F&O** | The universe: the NIFTY 50 constituents (`src/features/market-flow/nifty50.ts`) or all 232 F&O underlyings. Remembered per browser. |
-| **Board / Screener / Options / Radar** | Four views of the same market. Options lists every contract traded today: unusual volume, positions opened and closed, premium traded. Radar has the market's breadth through the day (click it to go to that minute) and the moments. Radar's number is what happened in the last 15 minutes. |
+| **Board / Screener / Options / Radar** | Four views of the same market. Screener is the board as a table. Radar has the market's breadth through the day (click it to go to that minute) and the moments; its number is what happened in the last 15 minutes. |
+| **Options** | Every contract traded today in each name's nearest expiry. **Unusual** traded at least 5 times yesterday's open interest and ₹1 crore of premium; **Opened** and **Closed** rank by the money in new and closed positions. **Likely** is read from price and open interest together (price up on new calls: calls bought; price down: calls written): an inference, not a record of who traded. |
 | **Day / 1h / 15m** | The window every move and build-up is measured over. |
 | **Search** | `Ctrl K`, `⌘K` or `/`: type a few letters, Enter opens the full detail. |
 | **Star** | Puts a stock on your watchlist, kept in this browser. Radar can show only those, and alert you on them. |
@@ -211,7 +232,7 @@ The page reads only from its own server. Where the server gets its numbers is a 
 | Any JSON API | `http` | Built in. Point `MF_HTTP_BASE_URL` at any API; reshape its JSON with an optional map file. See [Connect any API](#connect-any-api). |
 | Dhan | `dhan` | Built in and checked against a live account. Live ticks for every future, option quotes in batches. See [Live with Dhan](#live-with-dhan). |
 | API Bridge | `bridge` | Built in; checked against the Bridge's demo mode only. See [API Bridge](#any-of-41-brokers-through-api-bridge). |
-| Upstox | `upstox` | Written against Upstox's documented API; verify it with your token (see [PROVIDERS.md](PROVIDERS.md)). |
+| Upstox | `upstox` | Built in; the provider check passed on a live account. Its rate limits make the whole market go round in some minutes; see [Upstox](#upstox). |
 | Your broker | `<id>` | Copy `server/providers/template.mjs` and follow [PROVIDERS.md](PROVIDERS.md). |
 
 ### The demo market
@@ -272,7 +293,7 @@ MF_PROVIDER=bridge npm run dev      # MCB_URL and MCB_API_KEY in .env if yours a
 
 Order Flow only calls its HTTP API for market data. Prices are read in batches every minute; option chains are renewed in turn, as fast as your broker's limit allows, so where that is low, support and resistance can be some minutes old. Shorten `public/underlyings.json` to the names you follow to speed that up. If a broker gives no open-interest history, the day's build-up is left out, not guessed.
 
-### Connecting a broker
+### Upstox
 
 ```bash
 cp .env.example .env
@@ -280,6 +301,10 @@ cp .env.example .env
 npm run check:provider      # checks the provider against the contract
 npm run dev
 ```
+
+Upstox allows about 1,000 requests an API every 30 minutes, so a full round of the market takes about 7 minutes, and the futures longer. Shorten `public/underlyings.json` to about 30 names to have every one each minute.
+
+### Another broker
 
 For any other broker, [PROVIDERS.md](PROVIDERS.md) has the contract, a step-by-step checklist and a prompt you can hand to an AI coding assistant to write the adapter for you.
 
@@ -399,6 +424,8 @@ scripts/                 dev runner, archive builder, session recorder, logo fet
 ## Contributing
 
 Pull requests are welcome, especially adapters for more brokers. Read [CONTRIBUTING.md](CONTRIBUTING.md) first; for a new broker, [PROVIDERS.md](PROVIDERS.md) has everything. Report security issues privately, as described in [SECURITY.md](SECURITY.md).
+
+Thanks to [mohan9a](https://github.com/mohan9a) for the Upstox rate limits and [prasadkulkarni2407-max](https://github.com/prasadkulkarni2407-max) for the Windows and NSE archive reports.
 
 ## Logos and fonts
 

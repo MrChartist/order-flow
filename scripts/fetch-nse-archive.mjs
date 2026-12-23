@@ -83,7 +83,7 @@ async function download(exch, date) {
       fs.writeFileSync(file, text);
       return text;
     } catch (error) {
-      if (attempt === 3) throw new Error(`${exch} ${date}: ${error.message}`);
+      if (attempt === 3) throw new Error(`${exch} ${date}: ${error.message}${error.cause?.code ? ` (${error.cause.code})` : ''}`);
       await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt));
     }
   }

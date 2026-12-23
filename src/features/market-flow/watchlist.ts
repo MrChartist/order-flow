@@ -33,6 +33,3 @@ function subscribe(listener: () => void) {
 export function useWatchlist(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
-
-/** Tests start from an empty list. */
-export function forgetWatchlist(): void { held = null; tell(); }

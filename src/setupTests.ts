@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom';
 import { afterEach } from 'vitest';
 import { forgetRemembered } from '@/lib/remembered';
-import { clearSharedFetch } from '@/lib/requestCache';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -42,6 +41,3 @@ if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
 // test file shares across its tests: forget them after each one, so a view
 // picked in one test never opens the next test's page.
 afterEach(() => { forgetRemembered(); });
-
-// The shared request layer reuses an answer for a moment; no test may see another's.
-afterEach(() => clearSharedFetch());

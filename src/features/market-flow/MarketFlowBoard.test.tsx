@@ -1,5 +1,4 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FlowBoard } from './FlowBoard';
 import { FlowStatus } from './FlowStatus';
@@ -47,7 +46,7 @@ function build(bull: number, bear: number, over: Partial<MarketFlow> = {}): Mark
 
 const SETTINGS = { named: null, lines: 'all' as const };
 const board = (flow: MarketFlow | null, layout: 'diagram' | 'desktop' | 'tablet' | 'phone') => (
-  <MemoryRouter><FlowBoard flow={flow} settings={SETTINGS} layout={layout} status={<p role="status">status</p>} /></MemoryRouter>
+  <FlowBoard flow={flow} settings={SETTINGS} layout={layout} status={<p role="status">status</p>} />
 );
 const tile = (symbol: string) => document.querySelector<HTMLButtonElement>(`.mf-tile[data-sym="${symbol}"]`)!;
 
