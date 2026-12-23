@@ -66,7 +66,7 @@ export function createPacer(gapMs) {
       next = at + gap;
       if (at > now) await sleep(at - now);
     },
-    answered() { gap = Math.max(gapMs, gap * 0.995); },
+    answered() { gap = Math.max(gapMs, gap * 0.97); },
     backOff(ms) { gap = Math.min(gapMs * 4, gap * 1.3); next = Math.max(next, Date.now() + ms); },
   };
 }

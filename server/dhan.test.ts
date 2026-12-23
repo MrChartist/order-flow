@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The server is plain JavaScript.
 import { aggressor, createDhanFeed, parsePackets, reconnectWait } from './providers/dhanFeed.mjs';
 // @ts-expect-error The server is plain JavaScript.
-import { candlesFromChart, mergeCandles, restatedBy, unwrapOi } from './providers/dhan.mjs';
+import { candlesFromChart, createPacer, mergeCandles, restatedBy, unwrapOi } from './providers/dhan.mjs';
 // @ts-expect-error The server is plain JavaScript.
 import { encodingFor, Payload } from './wire.mjs';
 
@@ -132,5 +132,15 @@ describe('a dropped feed', () => {
     expect(sockets[1].sent).toEqual(sockets[0].sent);
     expect(states).toEqual(['live', 'reconnecting', 'live']);
     feed.stop();
+  });
+});
+
+describe('the pace of calls', () => {
+  it('slows at a refusal, and is back to normal within a few minutes of answers', () => {
+    const line = createPacer(1000);
+    for (let i = 0; i < 9; i++) line.backOff(0);
+    expect(line.gap).toBe(4000);
+    for (let i = 0; i < 50; i++) line.answered();
+    expect(line.gap).toBe(1000);
   });
 });
