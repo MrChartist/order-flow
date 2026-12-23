@@ -14,7 +14,7 @@
  *                start: symbol → underlying key, futures and option expiries.
  *   expiries     the option expiries listed for the underlying in those files.
  *   optionChain  GET /v2/option/chain, plus the underlying's previous close
- *                from GET /v2/market-quote/quotes.
+ *                from its daily candles (/v3/historical-candle).
  *   futures      the nearest two futures; 1-minute candles from
  *                /v3/historical-candle/intraday (today) or /v3/historical-candle
  *                (an earlier session); the previous close and OI from daily candles.
@@ -26,8 +26,12 @@ const INSTRUMENTS = [
   'https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz',
   'https://assets.upstox.com/market-quote/instruments/exchange/BSE.json.gz',
 ];
-/** Upstox allows about 25 requests a second per user; stay well under. */
-const MAX_PER_SECOND = 10;
+/**
+ * Upstox limits each API, per user, to 25 requests a second, 250 a minute and
+ * 1000 per 30 minutes (upstox.com/developer/api-documentation/rate-limiting).
+ * Past any of them every call answers 429 until the window clears. Stay under all three.
+ */
+const LIMITS = [[1000, 20], [60_000, 220], [30 * 60_000, 900]];
 const DAY = 86_400_000;
 
 const ymdIst = ms => new Date(ms + 330 * 60_000).toISOString().slice(0, 10);
@@ -39,14 +43,35 @@ export function createUpstoxProvider(universe) {
   const token = process.env.UPSTOX_ACCESS_TOKEN;
   /** symbol → { key, futures: [{ key, expiry }], expiries: Set } */
   const map = new Map();
-  let slots = [];
+  /** One throttle per API (e.g. /v2/option), as Upstox counts them: { sent: [ms], queue: Promise }. */
+  const throttles = new Map();
+  /** Previous closes don't move during the day: `${symbol}|${day}` → number | null. */
+  const prevCloses = new Map();
+  /** Same for a futures contract's previous daily candle: `${key}|${session}` → candle. */
+  const prevDaily = new Map();
+
+  /** Waits until this API has room under every limit, then counts the call. Calls go out in order. */
+  function slot(api) {
+    const t = throttles.get(api) ?? { sent: [], queue: Promise.resolve() };
+    throttles.set(api, t);
+    t.queue = t.queue.then(async () => {
+      for (;;) {
+        const now = Date.now();
+        t.sent = t.sent.filter(at => now - at < LIMITS.at(-1)[0]);
+        const wait = Math.max(0, ...LIMITS.map(([ms, max]) => {
+          const inWindow = t.sent.filter(at => now - at < ms);
+          return inWindow.length >= max ? ms - (now - inWindow[inWindow.length - max]) + 1 : 0;
+        }));
+        if (!wait) break;
+        await new Promise(resolve => setTimeout(resolve, wait));
+      }
+      t.sent.push(Date.now());
+    });
+    return t.queue;
+  }
 
   async function get(path) {
-    // A small token bucket: at most MAX_PER_SECOND requests in any second.
-    const now = Date.now();
-    slots = slots.filter(t => now - t < 1000);
-    if (slots.length >= MAX_PER_SECOND) await new Promise(resolve => setTimeout(resolve, 1000 - (now - slots[0])));
-    slots.push(Date.now());
+    await slot(path.split('?')[0].split('/').slice(0, 3).join('/'));
     const res = await fetch(`${API}${path}`, { headers: { Accept: 'application/json', Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`Upstox ${res.status} ${path}: ${(await res.text()).slice(0, 200)}`);
     const body = await res.json();
@@ -94,14 +119,20 @@ export function createUpstoxProvider(universe) {
     async optionChain(u, expiry) {
       const { key } = entry(u.symbol);
       const q = encodeURIComponent(key);
-      const [rows, quotes] = await Promise.all([
+      const today = ymdIst(Date.now());
+      const closeKey = `${u.symbol}|${today}`;
+      const [rows, daily] = await Promise.all([
         get(`/v2/option/chain?instrument_key=${q}&expiry_date=${expiry}`),
-        get(`/v2/market-quote/quotes?instrument_key=${q}`),
+        // The previous close is the newest daily candle before today, asked once a day; the spot comes with every chain.
+        // A failed read only costs the previous close (asked again next minute), never the chain.
+        prevCloses.has(closeKey) ? null : get(`/v3/historical-candle/${q}/days/1/${ymdIst(Date.now() - DAY)}/${ymdIst(Date.now() - 15 * DAY)}`)
+          .catch(error => { console.warn(String(error?.message || error)); return null; }),
       ]);
-      // The quotes answer is keyed by "NSE_INDEX:Nifty 50"-style names, not the request key: take its only entry.
-      const quote = Object.values(quotes ?? {})[0];
-      const spot = Number(rows?.[0]?.underlying_spot_price ?? quote?.last_price);
-      const prevClose = quote && Number.isFinite(quote.net_change) ? Number(quote.last_price) - Number(quote.net_change) : null;
+      // Candles arrive newest first as [time, open, high, low, close, volume, oi].
+      const last = daily?.candles?.find(c => String(c[0]).slice(0, 10) < today);
+      if (daily) prevCloses.set(closeKey, last ? Number(last[4]) : null);
+      const spot = Number(rows?.[0]?.underlying_spot_price);
+      const prevClose = prevCloses.get(closeKey) ?? null;
       const leg = side => {
         if (!side?.market_data) return undefined;
         const m = side.market_data;
@@ -140,13 +171,17 @@ export function createUpstoxProvider(universe) {
         const before = ymdIst(Date.parse(`${session}T00:00:00+05:30`) - DAY);
         const from = ymdIst(Date.parse(`${session}T00:00:00+05:30`) - 15 * DAY);
         // Candles arrive newest first as [time, open, high, low, close, volume, oi].
+        const dailyKey = `${key}|${session}`;
         const [daily, minute] = await Promise.all([
-          get(`/v3/historical-candle/${q}/days/1/${before}/${from}`).catch(() => ({ candles: [] })),
+          prevDaily.has(dailyKey)
+            ? { candles: [prevDaily.get(dailyKey)] }
+            : get(`/v3/historical-candle/${q}/days/1/${before}/${from}`).catch(() => ({ candles: [] })),
           session === today
             ? get(`/v3/historical-candle/intraday/${q}/minutes/1`)
             : get(`/v3/historical-candle/${q}/minutes/1/${session}/${session}`),
         ]);
         const last = (daily?.candles ?? [])[0];
+        if (last) prevDaily.set(dailyKey, last);
         const candles = (minute?.candles ?? [])
           .map(c => ({ at: Date.parse(c[0]), close: Number(c[4]), oi: Number(c[6]) }))
           .filter(c => Number.isFinite(c.at) && c.close > 0 && Number.isFinite(c.oi))
