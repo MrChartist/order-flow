@@ -1,85 +1,98 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef } from 'react';
+import { cutSeries, type FuturesSeries, type LiveTick } from '@/lib/futuresSeries';
+import { getLatestTradingSessionDate } from '@/lib/marketSession';
 import { getThemeDirectory, type Underlying } from '@/lib/underlyings';
-import { useFuturesFeed, useMarketFeed } from './feed';
+import type { ContractMarket } from '../options-scanner/contractScanModel';
+import { flowFeed, useFlowFeed } from './feed';
 import { buildMarketFlow, nearSeries, type FlowSettings, type MarketFlow } from './marketFlowModel';
+import { Radar } from './signals';
 
-/** While the futures arrive the board is rebuilt at most this often, so a burst of arrivals is one redraw. */
-export const COMMIT_MS = 750;
+const NO_TICKS: ReadonlyMap<string, LiveTick> = new Map();
 
 /**
- * The board's two reads, both from the page's own server (feed.ts): the market
- * file (every underlying's option chain, once a minute) for spot, previous
- * close and the option open interest; and each underlying's futures, for the
- * direction and the build-up.
- *
- * The futures arrive over a minute or two for the whole list. The board draws
- * from the market file at once (spot change stands in for the day window
- * until the future is read) and fills in as the futures land, NIFTY first (it
- * is the chart's reference line), then the biggest spot movers. Arrivals are
- * gathered and committed at most every COMMIT_MS.
+ * The market as it stood at `cut`: each spot moved back with its near future
+ * (the chains hold no spot history). The option open interest stays the
+ * latest: the page says so while it looks back.
  */
-export function useMarketFlow(universe: readonly Underlying[], settings: FlowSettings) {
-  const data = useMarketFeed();
-  const market = data.market;
-  const sectorLabels = useMemo(() => {
-    const labels = getThemeDirectory()?.sectors ?? {};
-    return Object.fromEntries(Object.entries(labels).map(([id, entry]) => [id, entry.label])) as Record<string, string>;
-  }, []);
-
-  // In scope and listed in the market file: NIFTY first, then the biggest spot movers.
-  const symbols = useMemo(() => {
-    if (!market) return [] as string[];
-    const rows: Array<{ symbol: string; move: number }> = [];
-    for (const item of universe) {
-      if (settings.scope === 'stocks' && item.kind !== 'stock') continue;
-      if (settings.scope === 'indices' && item.kind !== 'index') continue;
-      const series = nearSeries(market, item.symbol);
-      if (!series) continue;
-      const move = item.symbol === 'NIFTY' ? Infinity : series.spotPrevClose ? Math.abs(series.spot / series.spotPrevClose - 1) : 0;
-      rows.push({ symbol: item.symbol, move });
-    }
-    return rows.sort((a, b) => b.move - a.move || a.symbol.localeCompare(b.symbol)).map(row => row.symbol);
-  }, [market, universe, settings.scope]);
-
-  const futures = useFuturesFeed(symbols, Boolean(market), data.status);
-  const live = useMemo(() => ({ series: futures.series, failed: futures.failed }), [futures.series, futures.failed]);
-  const committed = useThrottled(live, COMMIT_MS, futures.read >= futures.total);
-
-  // The settings that change the chart only (lines, named) do not re-deal the board.
-  const { window: win, scope, floorPct } = settings;
-  const flow: MarketFlow | null = useMemo(
-    () => (market ? buildMarketFlow(market, committed.series, universe, sectorLabels, { window: win, scope, floorPct, named: null, lines: 'all' }, { failed: committed.failed }) : null),
-    [market, committed, universe, sectorLabels, win, scope, floorPct],
-  );
-
+export function marketAt(market: ContractMarket, series: ReadonlyMap<string, FuturesSeries | null>, cut: number): ContractMarket {
   return {
-    flow,
-    market,
-    loading: data.loading,
-    error: data.error,
-    provider: data.status?.provider ?? null,
-    futuresRead: futures.read,
-    futuresTotal: futures.total,
-    session: futures.session,
-    rescan: data.rescan,
+    ...market, at: cut,
+    series: market.series.map(chain => {
+      const future = series.get(chain.symbol);
+      const now = future?.candles.at(-1)?.close;
+      const then = future ? cutSeries(future, cut).candles.at(-1)?.close ?? future.candles[0]?.close : null;
+      return now && then ? { ...chain, spot: Math.round((chain.spot * then / now) * 100) / 100 } : chain;
+    }),
   };
 }
 
 /**
- * A value that follows `value` at most once every `ms`: the first change goes
- * through at once, later ones are gathered and the latest is committed at the
- * end of the interval. `flush` commits at once (the last arrival).
+ * The board, from what the server has said (feed.ts): the market file for
+ * spot, previous close and option open interest; the futures for direction
+ * and build-up; the ticks for the last second.
+ *
+ * `cut` looks back: the board as it stood at that moment of the session.
  */
-export function useThrottled<T>(value: T, ms: number, flush = false): T {
-  const [held, setHeld] = useState(value);
-  const last = useRef(0);
-  const latest = useRef(value);
-  latest.current = value;
-  useEffect(() => {
-    if (Object.is(value, held)) return undefined;
-    const wait = flush ? 0 : Math.max(0, last.current + ms - Date.now());
-    const timer = window.setTimeout(() => { last.current = Date.now(); setHeld(latest.current); }, wait);
-    return () => window.clearTimeout(timer);
-  }, [value, held, ms, flush]);
-  return held;
+export function useMarketFlow(universe: readonly Underlying[], settings: FlowSettings, cut: number | null = null) {
+  const feed = useFlowFeed();
+  const { market, series, failed, ticks, status } = feed;
+  const sectorLabels = useMemo(() => {
+    const labels = getThemeDirectory()?.sectors ?? {};
+    return Object.fromEntries(Object.entries(labels).map(([id, entry]) => [id, entry.label])) as Record<string, string>;
+    // The directory is read with the universe.
+  }, [universe]);
+
+  const { window: win, scope, floorPct } = settings;
+  const past = useMemo(() => {
+    if (cut == null || !market) return null;
+    return { market: marketAt(market, series, cut), series: new Map([...series].map(([symbol, item]) => [symbol, item && cutSeries(item, cut)])) };
+  }, [market, series, cut]);
+  // While looking back, the live edge moving on changes nothing on the board: hold it still for the same minute.
+  const shown = past ?? { market, series };
+  const flow: MarketFlow | null = useMemo(
+    () => (shown.market
+      ? buildMarketFlow(shown.market, shown.series, universe, sectorLabels, { window: win, scope, floorPct, named: null, lines: 'all' }, { failed, ticks: cut == null ? ticks : NO_TICKS })
+      : null),
+    [shown.market, shown.series, universe, sectorLabels, win, scope, floorPct, failed, ticks, cut],
+  );
+
+  const counts = useMemo(() => {
+    let read = 0;
+    let total = 0;
+    if (market) for (const item of universe) { if (!nearSeries(market, item.symbol)) continue; total++; if (series.has(item.symbol)) read++; }
+    return { read, total };
+  }, [market, universe, series]);
+
+  const radar = useRef<Radar | null>(null);
+  radar.current ??= new Radar();
+  const minute = flow ? Math.floor((cut ?? flow.futures.latestAt ?? flow.asOf) / 60_000) : 0;
+  const latest = useRef(flow);
+  latest.current = flow;
+  // Finished minutes only, so once a minute is often enough; `read` covers the futures landing at the start.
+  const signals = useMemo(
+    () => (latest.current ? radar.current!.read(latest.current.stocks, cut ?? minute * 60_000) : []),
+    [minute, cut, counts.read, universe, market?.date],
+  );
+
+  return {
+    flow,
+    signals,
+    market: shown.market,
+    loading: !market,
+    error: feed.error,
+    provider: status?.provider ?? null,
+    health: status?.feed ?? null,
+    connected: feed.connected,
+    tickAt: feed.tickAt,
+    futuresRead: counts.read,
+    futuresTotal: counts.total,
+    session: status?.session ?? market?.date ?? getLatestTradingSessionDate(new Date()),
+    /** The last minute read anywhere, whatever moment is shown: where the time slider ends. */
+    liveEdge: useMemo(() => {
+      let edge = 0;
+      for (const item of series.values()) { const last = item?.candles.at(-1); if (last && last.at > edge) edge = last.at; }
+      return edge ? edge + 60_000 : null;
+    }, [series]),
+    rescan: flowFeed.refresh,
+  };
 }

@@ -1,6 +1,5 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
 import App from './App';
 import { UiIconProvider } from '@/assets/svg';
 import { installUiTooltips } from '@/lib/uiTooltips';
@@ -97,9 +96,7 @@ settleWithin(loadUnderlyings()).finally(() => {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <UiIconProvider>
-        <MemoryRouter initialEntries={['/market-flow']}>
-          <App />
-        </MemoryRouter>
+        <App />
       </UiIconProvider>
     </StrictMode>,
   );

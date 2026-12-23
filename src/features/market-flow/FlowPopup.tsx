@@ -5,6 +5,8 @@ import { expiryDisplay } from '@/components/common/expiryDisplay';
 import { fmtPrice } from '@/utils/formatters';
 import { candlesFromCloses } from './diagramModel';
 import { MINUTE } from './flowChartModel';
+import { useFlowActions } from './flowActions';
+import { StarButton } from './StarButton';
 import { useFlowFocus, type FocusState } from './flowFocus';
 import { buildUpText, ChangeText, DotMeter, signedText, Spark, toneOf, windowCandles } from './FlowParts';
 import { clockOf, compactUnits, levelText, type FlowLevel, type FlowStock, type MarketFlow } from './marketFlowModel';
@@ -35,6 +37,7 @@ const HIDE_DELAY_MS = 90;
  */
 export function FlowPopup({ flow, mode }: FlowPopupProps) {
   const focus = useFlowFocus();
+  const actions = useFlowActions();
   const [shown, setShownState] = useState<FocusState | null>(null);
   const shownRef = useRef<FocusState | null>(null);
   const timer = useRef(0);
@@ -130,6 +133,8 @@ export function FlowPopup({ flow, mode }: FlowPopupProps) {
       )}
       {shown.pinned ? (
         <footer className="mf-popup__foot">
+          {actions && <button type="button" className="mf-btn" onClick={() => actions.openDetail(stock.symbol)}>Full chart</button>}
+          <StarButton symbol={stock.symbol} />
           <span>{pcrText(stock)}Levels from the {expiryDisplay(stock.expiry).label} expiry</span>
         </footer>
       ) : (

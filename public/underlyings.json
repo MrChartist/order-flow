@@ -1,15 +1,15 @@
 {
  "generatedAt": "2026-08-13T18:52:27.390Z",
- "count": 217,
+ "count": 232,
  "themes": {
   "sectors": {
    "banks-private": {
     "label": "Private Banks",
-    "count": 11
+    "count": 14
    },
    "banks-psu": {
     "label": "PSU Banks",
-    "count": 7
+    "count": 8
    },
    "nbfc-lending": {
     "label": "NBFC & Lending",
@@ -17,19 +17,19 @@
    },
    "insurance": {
     "label": "Insurance",
-    "count": 7
+    "count": 8
    },
    "capital-markets": {
     "label": "Capital Markets",
-    "count": 11
+    "count": 12
    },
    "it-services": {
     "label": "IT Services",
-    "count": 12
+    "count": 13
    },
    "auto-oem": {
     "label": "Auto OEM",
-    "count": 10
+    "count": 11
    },
    "auto-ancillary": {
     "label": "Auto Ancillary",
@@ -37,7 +37,7 @@
    },
    "pharma-healthcare": {
     "label": "Pharma & Healthcare",
-    "count": 16
+    "count": 17
    },
    "metals-mining": {
     "label": "Metals & Mining",
@@ -49,7 +49,7 @@
    },
    "power-utilities": {
     "label": "Power & Utilities",
-    "count": 15
+    "count": 16
    },
    "fmcg-consumer": {
     "label": "FMCG & Consumer",
@@ -61,11 +61,11 @@
    },
    "capital-goods-infra": {
     "label": "Capital Goods & Infra",
-    "count": 12
+    "count": 14
    },
    "defence-railways": {
     "label": "Defence & Railways",
-    "count": 6
+    "count": 7
    },
    "realty": {
     "label": "Realty",
@@ -81,7 +81,7 @@
    },
    "chemicals-agri": {
     "label": "Chemicals & Agri",
-    "count": 3
+    "count": 5
    },
    "retail-consumer-durables": {
     "label": "Retail & Durables",
@@ -239,6 +239,15 @@
    "sector": "nbfc-lending"
   },
   {
+   "symbol": "ACUTAAS",
+   "name": "Acutaas Chemicals",
+   "apiKey": "NSE:ACUTAAS",
+   "lot": 150,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "pharma-healthcare"
+  },
+  {
    "symbol": "ADANIENSOL",
    "name": "Adani Energy Solutions",
    "apiKey": "NSE:ADANIENSOL",
@@ -333,6 +342,15 @@
    ]
   },
   {
+   "symbol": "ANANDRATHI",
+   "name": "Anand Rathi Wealth",
+   "apiKey": "NSE:ANANDRATHI",
+   "lot": 250,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "capital-markets"
+  },
+  {
    "symbol": "ANGELONE",
    "name": "Angel One",
    "apiKey": "NSE:ANGELONE",
@@ -343,6 +361,15 @@
    "baskets": [
     "capital-market-plays"
    ]
+  },
+  {
+   "symbol": "APARINDS",
+   "name": "Apar Industries",
+   "apiKey": "NSE:APARINDS",
+   "lot": 50,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "capital-goods-infra"
   },
   {
    "symbol": "APLAPOLLO",
@@ -388,6 +415,15 @@
    "kind": "stock",
    "exch": "NSE",
    "sector": "cement-building"
+  },
+  {
+   "symbol": "ATHERENERG",
+   "name": "Ather Energy",
+   "apiKey": "NSE:ATHERENERG",
+   "lot": 375,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "auto-oem"
   },
   {
    "symbol": "AUBANK",
@@ -736,6 +772,15 @@
    ]
   },
   {
+   "symbol": "COROMANDEL",
+   "name": "Coromandel International",
+   "apiKey": "NSE:COROMANDEL",
+   "lot": 300,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "chemicals-agri"
+  },
+  {
    "symbol": "CROMPTON",
    "name": "Crompton Greaves Consumer",
    "apiKey": "NSE:CROMPTON",
@@ -743,6 +788,15 @@
    "kind": "stock",
    "exch": "NSE",
    "sector": "retail-consumer-durables"
+  },
+  {
+   "symbol": "CUB",
+   "name": "City Union Bank",
+   "apiKey": "NSE:CUB",
+   "lot": 2325,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "banks-private"
   },
   {
    "symbol": "CUMMINSIND",
@@ -770,6 +824,15 @@
    "kind": "stock",
    "exch": "NSE",
    "sector": "cement-building"
+  },
+  {
+   "symbol": "DATAPATTNS",
+   "name": "Data Patterns",
+   "apiKey": "NSE:DATAPATTNS",
+   "lot": 125,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "defence-railways"
   },
   {
    "symbol": "DELHIVERY",
@@ -836,6 +899,15 @@
    "kind": "stock",
    "exch": "NSE",
    "sector": "auto-oem"
+  },
+  {
+   "symbol": "ENRIN",
+   "name": "Siemens Energy India",
+   "apiKey": "NSE:ENRIN",
+   "lot": 175,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "power-utilities"
   },
   {
    "symbol": "ETERNAL",
@@ -1085,6 +1157,15 @@
    "sector": "insurance"
   },
   {
+   "symbol": "ICICILIFE",
+   "name": "ICICI Life Insurance",
+   "apiKey": "NSE:ICICILIFE",
+   "lot": 925,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "insurance"
+  },
+  {
    "symbol": "ICICIPRULI",
    "name": "ICICI Prudential Life Ins",
    "apiKey": "NSE:ICICIPRULI",
@@ -1297,6 +1378,15 @@
    "sector": "retail-consumer-durables"
   },
   {
+   "symbol": "KARURVYSYA",
+   "name": "Karur Vysya Bank",
+   "apiKey": "NSE:KARURVYSYA",
+   "lot": 1550,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "banks-private"
+  },
+  {
    "symbol": "KAYNES",
    "name": "Kaynes Technology India",
    "apiKey": "NSE:KAYNES",
@@ -1430,6 +1520,15 @@
    "kind": "stock",
    "exch": "NSE",
    "sector": "auto-oem"
+  },
+  {
+   "symbol": "MAHABANK",
+   "name": "Bank of Maharashtra",
+   "apiKey": "NSE:MAHABANK",
+   "lot": 6500,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "banks-psu"
   },
   {
    "symbol": "MANAPPURAM",
@@ -1578,6 +1677,15 @@
    "kind": "stock",
    "exch": "NSE",
    "sector": "new-age-internet"
+  },
+  {
+   "symbol": "NAVINFLUOR",
+   "name": "Navin Fluorine International",
+   "apiKey": "NSE:NAVINFLUOR",
+   "lot": 75,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "chemicals-agri"
   },
   {
    "symbol": "NBCC",
@@ -1918,6 +2026,15 @@
    ]
   },
   {
+   "symbol": "SAGILITY",
+   "name": "Sagility",
+   "apiKey": "NSE:SAGILITY",
+   "lot": 12000,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "it-services"
+  },
+  {
    "symbol": "SAIL",
    "name": "Steel Authority of India",
    "apiKey": "NSE:SAIL",
@@ -2056,6 +2173,15 @@
    "sector": "new-age-internet"
   },
   {
+   "symbol": "SYRMA",
+   "name": "Syrma SGS Technology",
+   "apiKey": "NSE:SYRMA",
+   "lot": 325,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "capital-goods-infra"
+  },
+  {
    "symbol": "TATACONSUM",
    "name": "Tata Consumer Products",
    "apiKey": "NSE:TATACONSUM",
@@ -2186,6 +2312,15 @@
    "kind": "stock",
    "exch": "NSE",
    "sector": "auto-oem"
+  },
+  {
+   "symbol": "UJJIVANSFB",
+   "name": "Ujjivan Small Finance Bank",
+   "apiKey": "NSE:UJJIVANSFB",
+   "lot": 8000,
+   "kind": "stock",
+   "exch": "NSE",
+   "sector": "banks-private"
   },
   {
    "symbol": "ULTRACEMCO",

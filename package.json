@@ -51,7 +51,6 @@
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",
-    "motion": "^12.41.0",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "react-router-dom": "^7.18.2"
@@ -69,6 +68,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-unused-imports": "^4.4.1",
     "jsdom": "^29.1.1",
+    "purgecss": "^9.1.0",
     "typescript": "~5.8.3",
     "vite": "^6.3.5",
     "vitest": "^4.1.8"

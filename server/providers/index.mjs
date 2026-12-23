@@ -2,6 +2,7 @@
  * Picks the data provider from MF_PROVIDER (default: the demo market).
  * Register a new broker here after copying ./template.mjs.
  */
+import { createDhanProvider } from './dhan.mjs';
 import { createDemoProvider } from './demo.mjs';
 import { createHttpProvider } from './http.mjs';
 import { createRecordedProvider } from './recorded.mjs';
@@ -19,6 +20,7 @@ export const PROVIDERS = {
     label: 'NSE archive',
     hint: 'Build one with `npm run fetch:nse`',
   }),
+  dhan: createDhanProvider,
   http: createHttpProvider,
   upstox: createUpstoxProvider,
   template: createTemplateProvider,

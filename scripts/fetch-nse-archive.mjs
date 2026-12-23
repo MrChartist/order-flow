@@ -43,7 +43,8 @@ const OUT = path.resolve(ROOT, process.env.MF_ARCHIVE_DIR || 'data/archive');
 const CACHE = path.join(OUT, '.cache');
 const MINUTE = 60_000;
 const SESSION_MINUTES = 375;
-const UA = 'Mozilla/5.0 (Order Flow archive reader; +https://github.com/MrChartist/order-flow)';
+/** Plain on purpose: NSE never answers a name with an address in it. */
+const UA = 'OrderFlow/1.0';
 
 const compact = date => date.replaceAll('-', '');
 const SOURCES = {
@@ -73,7 +74,7 @@ async function download(exch, date) {
   if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8');
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const response = await fetch(SOURCES[exch](date), { headers: { 'User-Agent': UA, Accept: '*/*' } });
+      const response = await fetch(SOURCES[exch](date), { headers: { 'User-Agent': UA, Accept: '*/*' }, signal: AbortSignal.timeout(20_000) });
       if (response.status === 404) return null; // a holiday or not published yet
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const text = unzipFirst(Buffer.from(await response.arrayBuffer())).toString('utf8');
@@ -102,7 +103,7 @@ export function parseBhavcopy(text) {
   const head = lines[0].split(',');
   const col = name => head.indexOf(name);
   const c = {
-    type: col('FinInstrmTp'), symbol: col('TckrSymb'), expiry: col('XpryDt'), strike: col('StrkPric'), side: col('OptnTp'),
+    type: col('FinInstrmTp'), id: col('FinInstrmId'), symbol: col('TckrSymb'), expiry: col('XpryDt'), strike: col('StrkPric'), side: col('OptnTp'),
     open: col('OpnPric'), high: col('HghPric'), low: col('LwPric'), close: col('ClsPric'), last: col('LastPric'),
     prevClose: col('PrvsClsgPric'), spot: col('UndrlygPric'), oi: col('OpnIntrst'), oiChange: col('ChngInOpnIntrst'),
     volume: col('TtlTradgVol'), value: col('TtlTrfVal'), lot: col('NewBrdLotQty'),
@@ -110,7 +111,7 @@ export function parseBhavcopy(text) {
   return lines.slice(1).map(line => {
     const f = line.split(',');
     return {
-      type: f[c.type], symbol: f[c.symbol], expiry: f[c.expiry], strike: num(f[c.strike]), side: f[c.side],
+      type: f[c.type], id: f[c.id], symbol: f[c.symbol], expiry: f[c.expiry], strike: num(f[c.strike]), side: f[c.side],
       open: num(f[c.open]), high: num(f[c.high]), low: num(f[c.low]), close: num(f[c.close]) || num(f[c.last]),
       prevClose: num(f[c.prevClose]), spot: num(f[c.spot]), oi: num(f[c.oi]), oiChange: num(f[c.oiChange]),
       volume: num(f[c.volume]), value: num(f[c.value]), lot: num(f[c.lot]) || 1,
@@ -335,7 +336,7 @@ async function bhavcopies(date) {
 }
 
 /** The session before `date` that the archive has (skips holidays). */
-async function previousSession(date) {
+export async function previousSession(date) {
   let d = date;
   for (let i = 0; i < 5; i++) {
     d = previousWeekday(d);

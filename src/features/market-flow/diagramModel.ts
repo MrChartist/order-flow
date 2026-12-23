@@ -79,7 +79,8 @@ export interface Candle { at: number; open: number; high: number; low: number; c
 /**
  * Candles of `minutes` minutes from the futures' minute closes: open is the
  * first close in the span, high and low the highest and lowest close, close
- * the last. Spans are counted from the first candle.
+ * the last. Spans are counted from the first candle. A one-minute span has
+ * only its close, so it opens where the minute before closed.
  */
 export function candlesFromCloses(candles: readonly FlowCandle[], minutes = 5): Candle[] {
   const out: Candle[] = [];
@@ -91,7 +92,8 @@ export function candlesFromCloses(candles: readonly FlowCandle[], minutes = 5): 
   for (const candle of candles) {
     const b = Math.floor((candle.at - origin) / span);
     if (b !== bucket || !current) {
-      current = { at: origin + b * span, open: candle.close, high: candle.close, low: candle.close, close: candle.close };
+      const open: number = minutes === 1 && current ? current.close : candle.close;
+      current = { at: origin + b * span, open, high: Math.max(open, candle.close), low: Math.min(open, candle.close), close: candle.close };
       out.push(current);
       bucket = b;
     } else {

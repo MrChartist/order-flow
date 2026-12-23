@@ -1,16 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { PageBar } from '@/components/chrome/PageBar';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import '@/components/chrome/PageBar.css';
 import { ThemeToggle } from '@/components/chrome/ThemeToggle';
 import { applyTheme } from '@/lib/applyTheme';
 import { CapsuleSegmented } from '@/components/common/CapsuleSegmented';
 import { useFitScrollerHeight } from '@/hooks/useFitScrollerHeight';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { MagnifyingGlassIcon } from '@/assets/svg/icons';
+import { marketSessionBounds } from '@/lib/marketSession';
+import { useRemembered, useRememberedChoice } from '@/lib/remembered';
 import type { Underlying } from '@/lib/underlyings';
+import { FlowActionsContext } from './flowActions';
 import { FlowBoard, type FlowLayout } from './FlowBoard';
+import { FlowDetail } from './FlowDetail';
+import { FlowRadar, useAlerts } from './FlowRadar';
+import { FlowScreener } from './FlowScreener';
+import { FlowSearch } from './FlowSearch';
 import { FlowStatus } from './FlowStatus';
-import { DEFAULT_FLOW_SETTINGS, type FlowSettings } from './marketFlowModel';
+import { FlowTimeline } from './FlowTimeline';
+import { DEFAULT_FLOW_SETTINGS, type FlowSettings, type FlowWindow } from './marketFlowModel';
 import { inUniverse, loadUniverse, saveUniverse, type FlowUniverse } from './nifty50';
 import { useMarketFlow } from './useMarketFlow';
+import { useWatchlist } from './watchlist';
 
 /*
  * The workspace stylesheet chain, in the order the other pages import it:
@@ -20,6 +30,7 @@ import { useMarketFlow } from './useMarketFlow';
  */
 import '@/styles/oi-design-tokens.css';
 import './market-flow.css';
+import './flow-tools.css';
 import '../underlying/pages-finish.css';
 
 /**
@@ -29,15 +40,27 @@ import '../underlying/pages-finish.css';
  * of small tiles ranked by the move and one or two large cards. Hovering a
  * tile lights its line and opens its detail; hovering a line lights its tile.
  *
- * The page keeps nothing of its own. The market file and the futures are the
- * Options Scanner's reads (useMarketFlow), the build-up words are the
- * scanner's, the levels are the chain's open interest. The one choice, the
- * NIFTY 50 or every F&O underlying, is remembered in this browser.
+ * Around the board: the same names as a table (Screener) and the session's
+ * moments (Radar), a time machine under all three, a search on Ctrl/⌘ K, and
+ * one name in full (FlowDetail) from any of them.
+ *
+ * The page keeps no figures of its own. The market file and the futures are
+ * the Options Scanner's reads (useMarketFlow), the build-up words are the
+ * scanner's, the levels are the chain's open interest. How the reader looks
+ * (view, window, universe) is remembered in this browser; the moment looked
+ * at never is.
  */
 
-/** The board always reads the whole day, every line drawn, at the day's own floor. */
-const SETTINGS: FlowSettings = DEFAULT_FLOW_SETTINGS;
-const CHART = { named: SETTINGS.named, lines: SETTINGS.lines };
+const CHART = { named: DEFAULT_FLOW_SETTINGS.named, lines: DEFAULT_FLOW_SETTINGS.lines };
+type View = 'board' | 'screener' | 'radar';
+const VIEWS = ['board', 'screener', 'radar'] as const;
+const WINDOWS: Array<{ value: FlowWindow; label: string; title: string }> = [
+  { value: 'day', label: 'Day', title: 'Since the previous close' },
+  { value: '1h', label: '1h', title: 'Over the last hour' },
+  { value: '15m', label: '15m', title: 'Over the last 15 minutes' },
+];
+const WINDOW_VALUES = ['day', '1h', '15m'] as const;
+const asBoolean = (raw: unknown) => (typeof raw === 'boolean' ? raw : undefined);
 
 interface MarketFlowPageProps {
   universe: Underlying[];
@@ -70,21 +93,73 @@ export function MarketFlowPage({ universe }: MarketFlowPageProps) {
   useEffect(() => { saveUniverse(scope); }, [scope]);
 
   const shown = useMemo(() => universe.filter(item => inUniverse(item.symbol, scope)), [universe, scope]);
-  const { flow, market, loading, error, provider, futuresRead, futuresTotal, rescan } = useMarketFlow(shown, SETTINGS);
+  const [view, setView] = useRememberedChoice<View>('orderFlow:view:v1', VIEWS, 'board');
+  const [win, setWin] = useRememberedChoice<FlowWindow>('orderFlow:window:v1', WINDOW_VALUES, 'day');
+  const settings = useMemo<FlowSettings>(() => ({ ...DEFAULT_FLOW_SETTINGS, window: win }), [win]);
+  const [cut, setCut] = useState<number | null>(null);
+  const read = useMarketFlow(shown, settings, cut);
+  const { flow, market, signals, session, liveEdge } = read;
+  // A new session starts live, whatever moment of the last one was shown.
+  useEffect(() => { setCut(null); }, [session]);
+  const open = useMemo(() => (session ? marketSessionBounds(Date.parse(`${session}T12:00:00+05:30`)).open : null), [session]);
 
+  const watchlist = useWatchlist();
+  const [detail, setDetail] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const openDetail = useCallback((symbol: string) => { setSearching(false); setDetail(symbol); }, []);
+  const actions = useMemo(() => ({ openDetail }), [openDetail]);
+  const [alerts, setAlerts] = useRemembered<boolean>('orderFlow:alerts:v1', asBoolean, false);
+  const askAlerts = async (on: boolean) => {
+    if (on && typeof Notification !== 'undefined' && Notification.permission === 'default') await Notification.requestPermission().catch(() => 'denied');
+    setAlerts(on && typeof Notification !== 'undefined' && Notification.permission === 'granted');
+  };
+  useAlerts(signals, alerts && cut == null, openDetail);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const typing = event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]');
+      if ((event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) || (event.key === '/' && !typing)) { event.preventDefault(); setSearching(true); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // The figure on the Radar tab: what is new, not the day's pile.
+  const recent = useMemo(() => { const from = (cut ?? liveEdge ?? 0) - 15 * 60_000; return signals.filter(signal => signal.at > from).length; }, [signals, cut, liveEdge]);
+  const views = (
+    <CapsuleSegmented<View> options={[{ value: 'board', label: 'Board' }, { value: 'screener', label: 'Screener' }, { value: 'radar', label: 'Radar', count: recent || undefined, title: 'Moments in the last 15 minutes' }]}
+      value={view} onChange={setView} ariaLabel="View" groupId="flow-view" size="page" className="ui-flow-views" />
+  );
+  const windows = <CapsuleSegmented options={WINDOWS} value={win} onChange={setWin} ariaLabel="Window" groupId="flow-window" size="page" className="ui-flow-window" />;
   const pageActions = (
     <>
+      {fits && views}
+      <button type="button" className="mf-btn mf-find" onClick={() => setSearching(true)} disabled={!flow} aria-label="Find a stock or index" title="Find a stock or index (Ctrl K or /)"><MagnifyingGlassIcon size={15} aria-hidden="true" /></button>
+      {fits && windows}
       <CapsuleSegmented options={UNIVERSES} value={scope} onChange={setScope} ariaLabel="Underlyings" groupId="flow-universe" size="page" className="ui-flow-universe" />
       <ThemeToggle onChange={theme => applyTheme(theme)} size="md" className="ui-flow-theme" />
     </>
   );
+  const status = (
+    <FlowStatus flow={flow} at={cut ?? market?.at ?? null} loading={read.loading} error={read.error} provider={read.provider} futuresRead={read.futuresRead} futuresTotal={read.futuresTotal}
+      health={read.health} tickAt={read.tickAt} past={cut != null} onRescan={read.rescan} />
+  );
 
   return (
-    <div className="ui-flow oi-design" data-window="day" data-universe={scope} data-layout={layout} data-fit={fits ? 'true' : undefined} ref={pageRef}>
-      <h1 className="is-visually-hidden">Order Flow</h1>
-      <PageBar current="Order Flow" crumbs={false} className="oi-design ui-flow-pagebar" brand={BRAND}>{pageActions}</PageBar>
-      <FlowBoard key={scope} flow={flow} settings={CHART} layout={layout}
-        status={<FlowStatus flow={flow} at={market?.at ?? null} loading={loading} error={error} provider={provider} futuresRead={futuresRead} futuresTotal={futuresTotal} onRescan={rescan} />} />
-    </div>
+    <FlowActionsContext.Provider value={actions}>
+      <div className="ui-flow oi-design" data-window={win} data-universe={scope} data-layout={layout} data-view={view} data-fit={fits ? 'true' : undefined} ref={pageRef}>
+        <h1 className="is-visually-hidden">Order Flow</h1>
+        <section className="ui-pagebar oi-design ui-flow-pagebar" aria-label="Workspace controls">{BRAND}<div className="ui-pagebar__actions">{pageActions}</div></section>
+        {!fits && <div className="mf-tools">{views}{windows}</div>}
+        {view === 'board' || !flow ? <FlowBoard key={scope} flow={flow} settings={CHART} layout={layout} status={status} /> : (
+          <div className="mf-board mf-sheet">
+            <div className="mf-sheet__status">{status}</div>
+            {view === 'screener' ? <FlowScreener flow={flow} onOpen={openDetail} /> : <FlowRadar signals={signals} onOpen={openDetail} alerts={alerts} onAlerts={on => void askAlerts(on)} />}
+          </div>
+        )}
+        {open != null && liveEdge != null && <FlowTimeline open={open} edge={liveEdge} cut={cut} onCut={setCut} />}
+        {flow && detail && <FlowDetail flow={flow} symbol={detail} signals={signals} onOpen={openDetail} onClose={() => setDetail(null)} />}
+        {flow && searching && <FlowSearch stocks={flow.stocks} watchlist={watchlist} onPick={openDetail} onClose={() => setSearching(false)} />}
+      </div>
+    </FlowActionsContext.Provider>
   );
 }

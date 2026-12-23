@@ -4,7 +4,9 @@
  *   GET /api/status                  which provider, its clock, what the last build did
  *   GET /api/market                  the market file: every underlying's nearest-expiry chain
  *   GET /api/market/<date>/<HHMM>    an earlier minute of today (the 15m / 1h windows)
+ *   GET /api/futures?since=<version>  every underlying's futures in one answer; later, only what changed
  *   GET /api/futures/<SYMBOL>?session=YYYY-MM-DD   its futures months and 1-minute candles
+ *   GET /api/stream                  server-sent events: live ticks, and word of each new market or futures file
  *   GET /*                           the built page from dist/ (npm run build)
  *
  * Where the numbers come from is a provider (server/providers): the built-in
@@ -24,13 +26,18 @@
  * strict security headers on every answer; provider errors are logged here,
  * never sent to the browser.
  */
+// First: it fills process.env from .env before anything below reads it.
+import './env.mjs';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync, gzip } from 'node:zlib';
+import { FuturesBoard } from './futuresBoard.mjs';
 import { encodeSeries, marketFile } from './marketFile.mjs';
 import { createProvider } from './providers/index.mjs';
+import { encodingFor, Payload, Stream } from './wire.mjs';
 import { filterLiveExpiries, getLatestTradingSessionDate, isMarketSessionTime, marketParts } from '../src/lib/marketSession.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -44,6 +51,8 @@ const DIST = path.join(ROOT, 'dist');
 const WORKERS = 8;
 /** A futures read is kept this long: the page asks again every two minutes. */
 const FUTURES_KEEP_MS = 60_000;
+/** How often live readings go out to the open pages. */
+const TICK_MS = 500;
 
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
@@ -60,7 +69,7 @@ const SCAN_DIR = path.join(DATA_DIR, provider.id);
 
 /** Expiries are read once a session: they change only when a contract lists or expires. */
 const ladderCache = { session: '', bySymbol: new Map() };
-const state = { ready: false, building: false, latestJson: null, latest: null, lastBuild: null, lastError: null };
+const state = { ready: false, building: false, payload: null, latest: null, lastBuild: null, lastError: null };
 
 const hhmmOf = at => { const p = marketParts(at); return `${String(Math.floor(p.minuteOfDay / 60)).padStart(2, '0')}${String(p.minuteOfDay % 60).padStart(2, '0')}`; };
 
@@ -72,7 +81,8 @@ function storeMinute(date, at, json) {
   const dir = path.join(SCAN_DIR, date);
   fs.mkdirSync(dir, { recursive: true });
   const hhmm = hhmmOf(at);
-  fs.writeFileSync(path.join(dir, `${hhmm}.json`), json);
+  // Compressed, and off the main thread: a session of them runs to gigabytes as plain text.
+  gzip(json, { level: 5 }, (error, body) => { if (!error) fs.writeFile(path.join(dir, `${hhmm}.json.gz`), body, () => {}); });
   const minutes = readMinutes(date).filter(entry => entry[0] !== hhmm);
   minutes.push([hhmm, at]);
   minutes.sort((a, b) => a[1] - b[1]);
@@ -80,10 +90,14 @@ function storeMinute(date, at, json) {
   return minutes;
 }
 
-async function build() {
+async function build({ quick = false } = {}) {
   if (state.building) return;
   state.building = true;
   const started = Date.now();
+  // A provider that reads the market in batches does it here; the first file goes out before that, from what it already holds.
+  if (!quick) {
+    try { await provider.beforeBuild?.(); } catch (error) { log('batched read failed:', error?.message || error); }
+  }
   const clock = now();
   const session = getLatestTradingSessionDate(new Date(clock));
   if (ladderCache.session !== session) { ladderCache.session = session; ladderCache.bySymbol.clear(); }
@@ -124,9 +138,9 @@ async function build() {
       : readMinutes(session);
     const file = marketFile({ at, date: session, series: sorted, minutes, ladders });
     state.latest = file;
-    state.latestJson = JSON.stringify(file);
+    state.payload = new Payload(JSON.stringify(file));
     fs.mkdirSync(SCAN_DIR, { recursive: true });
-    fs.writeFileSync(path.join(SCAN_DIR, 'latest.json'), state.latestJson);
+    fs.writeFileSync(path.join(SCAN_DIR, 'latest.json'), state.payload.text);
     pruneOldDays(session);
     state.lastBuild = { at, ms: Date.now() - started, series: series.length, failed: failed.length, failedSymbols: failed.slice(0, 20), firstError };
     state.lastError = null;
@@ -138,6 +152,7 @@ async function build() {
   } finally {
     state.building = false;
   }
+  stream.send('market', { at: state.latest?.t ?? null });
 }
 
 /** Earlier sessions' minutes are never read again: keep today only. */
@@ -152,7 +167,7 @@ function pruneOldDays(today) {
 function schedule() {
   const live = provider.alwaysLive || isMarketSessionTime(Date.now());
   const wait = live ? 60_000 - (Date.now() % 60_000) + 3_000 : 60 * 60_000;
-  setTimeout(async () => { await build(); schedule(); }, wait);
+  setTimeout(async () => { await build(); void sweepFutures(); schedule(); }, wait);
 }
 
 // ── Futures, on demand ──────────────────────────────────────────────────────
@@ -168,6 +183,67 @@ async function futuresFor(symbol, session) {
   value.catch(() => futuresCache.delete(key));
   if (futuresCache.size > 4000) futuresCache.delete(futuresCache.keys().next().value);
   return value;
+}
+
+// ── Every future at once, and the stream ────────────────────────────────────
+
+const stream = new Stream();
+const board = new FuturesBoard({ universe, provider, workers: WORKERS });
+const boardPayloads = new Map();
+const currentSession = () => getLatestTradingSessionDate(new Date(now()));
+let boardAskedAt = 0;
+let sweptAt = 0;
+
+/**
+ * Reads every future again. A provider that answers from its own live feed
+ * costs nothing; one that calls out is only swept while someone is looking,
+ * and at most every minute (two for a broker outside a replay).
+ */
+async function sweepFutures(force = false) {
+  const looking = stream.size > 0 || Date.now() - boardAskedAt < 3 * 60_000;
+  const every = provider.live || provider.alwaysLive ? 50_000 : 110_000;
+  if (!state.ready || (!force && (!looking || Date.now() - sweptAt < every))) return;
+  sweptAt = Date.now();
+  await board.sweep(currentSession(), () => stream.send('futures', { version: board.version }));
+  boardPayloads.clear();
+  stream.send('futures', { version: board.version });
+}
+
+const statusOf = () => ({
+  provider: { id: provider.id, label: provider.label, alwaysLive: Boolean(provider.alwaysLive), streams: Boolean(provider.live) },
+  ready: state.ready, clock: now(), session: currentSession(),
+  market: state.latest ? { at: state.latest.t, date: state.latest.date, series: state.latest.series.length } : null,
+  lastBuild: state.lastBuild && { at: state.lastBuild.at, series: state.lastBuild.series, failed: state.lastBuild.failed },
+  lastError: state.lastError && { at: state.lastError.at, message: state.lastError.message }, universe: universe.length,
+  feed: provider.health?.() ?? null,
+});
+
+/** Live readings go out as they move, only the names that did; word of the connection when it changes. */
+function startTicks() {
+  const sent = new Map();
+  let said = '';
+  let backfilled = 0;
+  setInterval(() => {
+    const feed = provider.health?.() ?? null;
+    const word = JSON.stringify(feed);
+    if (word !== said) {
+      said = word;
+      stream.send('feed', feed);
+      // Earlier minutes are landing: put them on the board every few seconds, and once more when they are all in.
+      const reading = feed?.backfill?.read ?? 0;
+      if ((!reading && backfilled) || Date.now() - sweptAt > 6_000) void sweepFutures(true);
+      backfilled = reading;
+    }
+    if (!stream.size) { sent.clear(); return; }
+    const moved = [];
+    for (const row of provider.live()) {
+      const mark = `${row[2]}|${row[3]}|${row[5]}|${row[4]}`;
+      if (sent.get(row[0]) === mark) continue;
+      sent.set(row[0], mark);
+      moved.push(row);
+    }
+    if (moved.length) stream.send('ticks', moved);
+  }, TICK_MS).unref();
 }
 
 // ── HTTP ──────────────────────────────────────────────────────────────────
@@ -191,11 +267,29 @@ function send(res, status, body, type = 'application/json', extra = {}) {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
-function serveFile(res, file, cache = 'no-cache') {
-  res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cache });
-  const stream = fs.createReadStream(file);
-  stream.on('error', () => res.destroy());
-  stream.pipe(res);
+/** A kept answer: compressed once for everyone, and not sent again to a page that already has it. */
+async function sendPayload(req, res, payload) {
+  const headers = { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-cache', ETag: payload.etag, Vary: CORS_ORIGIN ? 'Origin, Accept-Encoding' : 'Accept-Encoding' };
+  if (req.headers['if-none-match'] === payload.etag) { res.writeHead(304, headers); return res.end(); }
+  const encoding = encodingFor(req);
+  const body = await payload.body(encoding);
+  res.writeHead(200, { ...headers, ...(encoding ? { 'Content-Encoding': encoding } : {}), 'Content-Length': body.length });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+function serveFile(req, res, file, cache = 'no-cache') {
+  // `npm run build` leaves a .br and a .gz beside each text file.
+  const encoding = encodingFor(req);
+  const packed = encoding && `${file}.${encoding === 'br' ? 'br' : 'gz'}`;
+  const ready = packed && fs.existsSync(packed);
+  res.writeHead(200, {
+    ...SECURITY_HEADERS, 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cache,
+    ...(ready ? { 'Content-Encoding': encoding, Vary: 'Accept-Encoding' } : {}),
+  });
+  if (req.method === 'HEAD') return res.end();
+  const body = fs.createReadStream(ready ? packed : file);
+  body.on('error', () => res.destroy());
+  body.pipe(res);
 }
 
 /** Basic auth, compared in constant time; on when MF_BASIC_AUTH is set. */
@@ -242,23 +336,50 @@ async function handle(req, res) {
   if (p.includes('\0')) return send(res, 400, { error: 'Bad request.' });
 
   if (p === '/api/status') {
-    return send(res, 200, {
-      provider: { id: provider.id, label: provider.label, alwaysLive: Boolean(provider.alwaysLive) },
-      ready: state.ready, clock: now(), session: getLatestTradingSessionDate(new Date(now())),
-      market: state.latest ? { at: state.latest.t, date: state.latest.date, series: state.latest.series.length } : null,
-      lastBuild: state.lastBuild && { at: state.lastBuild.at, series: state.lastBuild.series, failed: state.lastBuild.failed },
-      lastError: state.lastError && { at: state.lastError.at, message: state.lastError.message }, universe: universe.length,
-    });
+    return send(res, 200, statusOf());
   }
 
   if (p === '/api/market') {
-    if (!state.latestJson) return send(res, 503, { error: state.lastError?.message ?? 'The first market file is still being built.' }, 'application/json', { 'Retry-After': '5' });
-    return send(res, 200, state.latestJson);
+    if (!state.payload) return send(res, 503, { error: state.lastError?.message ?? 'The first market file is still being built.' }, 'application/json', { 'Retry-After': '5' });
+    return sendPayload(req, res, state.payload);
+  }
+  if (p === '/api/stream') {
+    if (req.method === 'HEAD') return send(res, 200, '', 'text/event-stream');
+    const client = stream.open(req, res, SECURITY_HEADERS);
+    if (!client) return send(res, 503, { error: 'Too many pages are open.' });
+    stream.send('hello', statusOf(), client);
+    const rows = provider.live?.() ?? [];
+    if (rows.length) stream.send('ticks', rows, client);
+    void sweepFutures();
+    return undefined;
+  }
+  if (p === '/api/futures') {
+    if (!state.ready) return send(res, 503, { error: state.lastError?.message ?? 'The data provider is still starting.' }, 'application/json', { 'Retry-After': '2' });
+    boardAskedAt = Date.now();
+    const asked = Number(url.searchParams.get('since'));
+    const since = Number.isSafeInteger(asked) && asked > 0 && asked <= board.version ? asked : 0;
+    if (!board.version || board.session !== currentSession()) {
+      const first = sweepFutures(true);
+      // A feed in memory answers at once; one that calls out fills in as it goes.
+      await Promise.race([first, new Promise(resolve => setTimeout(resolve, 1200))]);
+    }
+    const key = `${board.version}|${since}|${board.held.size}`;
+    let payload = boardPayloads.get(key);
+    if (!payload) {
+      if (boardPayloads.size > 8) boardPayloads.clear();
+      payload = new Payload(JSON.stringify(board.since(since, now())));
+      boardPayloads.set(key, payload);
+    }
+    return sendPayload(req, res, payload);
   }
   const minute = p.match(/^\/api\/market\/(\d{4}-\d{2}-\d{2})\/(\d{4})$/);
   if (minute) {
-    const file = path.join(SCAN_DIR, minute[1], `${minute[2]}.json`);
-    return fs.existsSync(file) ? serveFile(res, file, 'public, max-age=86400') : send(res, 404, { error: 'No such minute.' });
+    const file = path.join(SCAN_DIR, minute[1], `${minute[2]}.json.gz`);
+    if (!fs.existsSync(file)) return send(res, 404, { error: 'No such minute.' });
+    const packed = fs.readFileSync(file);
+    return encodingFor(req) && /\bgzip\b/.test(String(req.headers['accept-encoding']))
+      ? send(res, 200, packed, 'application/json', { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding', 'Cache-Control': 'public, max-age=86400' })
+      : send(res, 200, gunzipSync(packed), 'application/json', { 'Cache-Control': 'public, max-age=86400' });
   }
 
   const futures = p.match(/^\/api\/futures\/([A-Za-z0-9&._-]{1,40})$/);
@@ -277,21 +398,22 @@ async function handle(req, res) {
     }
   }
 
-  if (p === '/underlyings.json') return serveFile(res, path.join(ROOT, 'public/underlyings.json'), 'public, max-age=3600');
+  if (p === '/underlyings.json') return serveFile(req, res, path.join(ROOT, 'public/underlyings.json'), 'public, max-age=3600');
 
   // The built page; any other path is the page itself (its router is in memory).
   if (fs.existsSync(DIST)) {
     const file = inside(DIST, p === '/' ? 'index.html' : p.slice(1));
-    if (file && fs.existsSync(file) && fs.statSync(file).isFile()) return serveFile(res, file, p.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
-    return serveFile(res, path.join(DIST, 'index.html'));
+    if (file && fs.existsSync(file) && fs.statSync(file).isFile()) return serveFile(req, res, file, p.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+    return serveFile(req, res, path.join(DIST, 'index.html'));
   }
   send(res, 404, { error: 'Not found. Run `npm run build` to serve the page from here, or `npm run dev`.' });
 }
 
 // Start from the file on disk so a restart serves at once.
 try {
-  state.latestJson = fs.readFileSync(path.join(SCAN_DIR, 'latest.json'), 'utf8');
-  state.latest = JSON.parse(state.latestJson);
+  const text = fs.readFileSync(path.join(SCAN_DIR, 'latest.json'), 'utf8');
+  state.latest = JSON.parse(text);
+  state.payload = new Payload(text);
 } catch { /* first run */ }
 
 const LOOPBACK = ['127.0.0.1', '::1', 'localhost'];
@@ -306,6 +428,9 @@ server.listen(PORT, HOST, async () => {
     log(state.lastError.message);
     return;
   }
+  if (provider.live) startTicks();
+  if (provider.beforeBuild) await build({ quick: true });
+  void sweepFutures(true);
   await build();
   schedule();
 });

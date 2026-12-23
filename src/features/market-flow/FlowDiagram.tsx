@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
-import { useReducedMotion } from 'motion/react';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { fmtPrice } from '@/utils/formatters';
 import { candlesFromCloses, compressedScale, compressedTicks, drawnValues, gateRows, sCurve, sCurveOn } from './diagramModel';
 import { chartReach, chartSpan, endLabel, lineOf, MINUTE, namedLines, pathOf, provisionalLine, timeTicks, type FlowLine } from './flowChartModel';
@@ -128,7 +128,7 @@ function DiagramBody({ flow, settings, status, W, H }: FlowDiagramProps & { W: n
   // theme): a halo at the origin, comets along the lead paths, a breathing
   // "now" edge. SMIL motion cannot be stopped from CSS, so the comets are
   // not drawn at all for a reader who asked for reduced motion.
-  const calm = useReducedMotion() ?? false;
+  const calm = useMediaQuery('(prefers-reduced-motion: reduce)');
   const pathId = `mf-lead-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const layout = useMemo(() => diagramLayout(W, H), [W, H]);
   const { xT0, xT1, gateL, gateR, plotTop, plotBottom, zeroY } = layout;
