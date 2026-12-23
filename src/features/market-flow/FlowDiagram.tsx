@@ -58,6 +58,16 @@ const clockFormat = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata',
 const clock = (ms: number) => clockFormat.format(ms);
 const tone = (stock: FlowStock | undefined) => (stock?.side === 'bullish' ? 'up' : stock?.side === 'bearish' ? 'down' : 'flat');
 
+type DrawnLine = FlowLine & { raw: number[]; provisional?: boolean };
+
+/** Everything a line is drawn from; its last reading to 0.02%, under a pixel on the chart. */
+function lineKey(stock: FlowStock, t0: number, t1: number): string {
+  const { candles, fut } = stock;
+  let sum = 0;
+  for (let i = 0; i < candles.length - 1; i++) sum += candles[i].close * (i + 1);
+  return `${stock.symbol}|${t0}|${t1}|${fut?.priceFrom}|${fut?.from}|${candles.length}|${sum}|${Math.round((stock.changePct ?? 0) * 50)}`;
+}
+
 interface Box { x: number; y: number; w: number; h: number }
 
 /** The board's columns and rows, from its size. */
@@ -158,13 +168,21 @@ function DiagramBody({ flow, settings, status, samples, W, H }: FlowDiagramProps
   const carded = useMemo(() => new Set(sides.flatMap(({ shownList, featured }) => [...shownList, ...featured].map(stock => stock.symbol))), [sides]);
 
   // ── Lines, scale, gate ──
+  // A tick moves a handful of names by a hair. A line whose finished minutes and rounded last reading are unchanged
+  // is the same object as before, so its path is not written again; and if none changed, nothing below runs at all.
+  const kept = useRef({ byKey: new Map<string, DrawnLine>(), list: [] as DrawnLine[] });
   const lines = useMemo(() => {
-    const out: Array<FlowLine & { raw: number[]; provisional?: boolean }> = [];
+    const out: DrawnLine[] = [];
+    const byKey = new Map<string, DrawnLine>();
     for (const stock of flow.stocks) {
       if (stock.changePct == null) continue;
       // Every drawn line ends somewhere: on its card, or (flat names and NIFTY without a card) in the bar
       // between the halves. A name with neither a card nor a flat reading is not drawn at all.
       if (!carded.has(stock.symbol) && stock.side !== 'rangebound' && stock.symbol !== 'NIFTY') continue;
+      const key = lineKey(stock, t0, t1);
+      const same = kept.current.byKey.get(key);
+      if (same) { out.push(same); byKey.set(key, same); continue; }
+      const before = out.length;
       const line = lineOf(stock, t0, t1);
       // Drawn with bad prints removed and lightly smoothed; the crosshair and the figures keep the raw change.
       if (line) out.push({ ...line, v: drawnValues(line.v), raw: line.v });
@@ -174,8 +192,14 @@ function DiagramBody({ flow, settings, status, samples, W, H }: FlowDiagramProps
         const guess = provisionalLine(stock.symbol, stock.changePct, t0, t1);
         out.push({ ...guess, raw: guess.v, provisional: true });
       }
+      if (out.length > before) byKey.set(key, out[before]);
     }
-    return out;
+    // Paths are joined in this order: a fixed one, so two names swapping rank rewrite nothing.
+    out.sort((a, b) => (a.symbol < b.symbol ? -1 : 1));
+    const held = kept.current.list;
+    const list = held.length === out.length && out.every((line, i) => line === held[i]) ? held : out;
+    kept.current = { byKey, list };
+    return list;
   }, [flow.stocks, carded, t0, t1]);
   const drawn = useMemo(() => new Set(lines.map(line => line.symbol)), [lines]);
   // Only a line read from its future can be named in bold or stand as the index: never a provisional one.
@@ -184,7 +208,7 @@ function DiagramBody({ flow, settings, status, samples, W, H }: FlowDiagramProps
   const named = useMemo(() => namedLines(flow, settings.named ?? 5, read, index?.symbol ?? null), [flow, settings.named, read, index]);
   const keep = useMemo(() => new Set([...named.up, ...named.down].map(stock => stock.symbol)), [named]);
   // The reach is read from the drawn (filtered) lines, so one bad print cannot squash the fan.
-  const reach = useMemo(() => chartReach(lines, keep, flow.floorPct) / 1.08 * 1.04, [lines, keep, flow.floorPct]);
+  const reach = useMemo(() => Math.ceil(chartReach(lines, keep, flow.floorPct) / 1.08 * 1.04 * 10) / 10, [lines, keep, flow.floorPct]);
   const yOf = useMemo(() => compressedScale(reach, zeroY, half), [reach, zeroY, half]);
   const xOf = useMemo(() => (ms: number) => xT0 + ((Math.max(t0, Math.min(t1, ms)) - t0) / Math.max(1, t1 - t0)) * (xT1 - xT0), [xT0, xT1, t0, t1]);
 
@@ -200,14 +224,18 @@ function DiagramBody({ flow, settings, status, samples, W, H }: FlowDiagramProps
 
 
   // ── Paths: each line with its run into the gate; the curve on to its tile; the card joint ──
+  const drawnPaths = useRef({ xOf, yOf, of: new WeakMap<DrawnLine, string>() });
   const paths = useMemo(() => {
+    if (drawnPaths.current.xOf !== xOf || drawnPaths.current.yOf !== yOf) drawnPaths.current = { xOf, yOf, of: new WeakMap() };
+    const known = drawnPaths.current.of;
     const line = new Map<string, string>();
     const conn = new Map<string, string>();
     // Each line's run from its last minute through the tunnel: the stream's first leg.
     const runIn = new Map<string, string>();
     for (const item of lines) {
       const row = gate.rows.get(item.symbol);
-      let d = pathOf(item, xOf, yOf);
+      let d = known.get(item) ?? '';
+      if (!d) { d = pathOf(item, xOf, yOf); known.set(item, d); }
       if (row != null) {
         const xEnd = xOf(item.t[item.t.length - 1]);
         const yEnd = yOf(item.v[item.v.length - 1]);
@@ -624,39 +652,50 @@ const DiagramTiles = memo(function DiagramTiles({ side, stocks, boxes, total }: 
         for (const tile of tiles) tile.tabIndex = tile === target ? 0 : -1;
         target.focus();
       }}>
-      {stocks.map((stock, slot) => {
-        const b = boxes[slot];
-        if (!b) return null;
-        const spot = stock.source !== 'futures';
-        // A short tile gives its symbol the whole first line (LAURUSLABS was
-        // cut to "LAURUS…" beside a full-height profile) and carries the
-        // profile on the second line, after the move.
-        const inline = b.h < 58;
-        return (
-          <button key={slot} type="button" className={`mf-tile is-dg ${toneOf(stock)}${spot ? ' is-spot' : ''}${inline ? ' is-inline' : ''}`} data-tile="" data-sym={stock.symbol} data-sector={stock.sector}
-            tabIndex={slot === 0 ? 0 : -1} style={{ left: b.x, top: b.y, width: b.w, height: b.h, '--i': slot, ...heatStyle(stock.changePct) } as React.CSSProperties}
-            aria-label={`${stock.symbol}, ${side === 'bullish' ? 'up' : 'down'} ${pctText(Math.abs(stock.changePct ?? 0)).replace(/^\+/, '')}${spot ? ' on the spot' : ''}, ${buildUpText(stock)}, rank ${stock.rank} of ${total}`}>
-            <TickFlash value={stock.changePct} />
-            <span className="mf-tile__main">
-              <span className="mf-tile__id"><SymbolMark symbol={stock.symbol} kind={stock.kind} size={14} showTitle={false} className="mf-logo" /><span className="mf-tile__sym" data-ui-tip={stock.symbol} data-ui-tip-when="cut">{stock.symbol}</span></span>
-              <span className="mf-tile__row"><ChangeText value={stock.changePct} className="mf-tile__pct" /><BuildMark stock={stock} />{inline && <MiniProfile stock={stock} height={14} />}</span>
-              {b.h >= 58 && <span className={`mf-tile__bu mf-tone is-${side}`}>{spot ? 'Spot only' : buildUpText(stock)}</span>}
-              {b.h >= 72 && !spot && <Spark stock={stock} width={b.w - 46} height={12} />}
-            </span>
-            {!inline && <MiniProfile stock={stock} height={b.h - 10} />}
-          </button>
-        );
-      })}
+      {stocks.map((stock, slot) => boxes[slot] && <DiagramTile key={slot} stock={stock} slot={slot} side={side} box={boxes[slot]} total={total} />)}
     </div>
   );
 });
+
+/** Drawn again only when something it shows has changed: the board hands out new stock objects every second. */
+const DiagramTile = memo(function DiagramTile({ stock, slot, side, box: b, total }: { stock: FlowStock; slot: number; side: 'bullish' | 'bearish'; box: Box; total: number }) {
+  const spot = stock.source !== 'futures';
+  // A short tile gives its symbol the whole first line (LAURUSLABS was
+  // cut to "LAURUS…" beside a full-height profile) and carries the
+  // profile on the second line, after the move.
+  const inline = b.h < 58;
+  return (
+    <button type="button" className={`mf-tile is-dg ${toneOf(stock)}${spot ? ' is-spot' : ''}${inline ? ' is-inline' : ''}`} data-tile="" data-sym={stock.symbol} data-sector={stock.sector}
+      tabIndex={slot === 0 ? 0 : -1} style={{ left: b.x, top: b.y, width: b.w, height: b.h, '--i': slot, ...heatStyle(stock.changePct) } as React.CSSProperties}
+      aria-label={`${stock.symbol}, ${side === 'bullish' ? 'up' : 'down'} ${pctText(Math.abs(stock.changePct ?? 0)).replace(/^\+/, '')}${spot ? ' on the spot' : ''}, ${buildUpText(stock)}, rank ${stock.rank} of ${total}`}>
+      <TickFlash value={stock.changePct} />
+      <span className="mf-tile__main">
+        <span className="mf-tile__id"><SymbolMark symbol={stock.symbol} kind={stock.kind} size={14} showTitle={false} className="mf-logo" /><span className="mf-tile__sym" data-ui-tip={stock.symbol} data-ui-tip-when="cut">{stock.symbol}</span></span>
+        <span className="mf-tile__row"><ChangeText value={stock.changePct} className="mf-tile__pct" /><BuildMark stock={stock} />{inline && <MiniProfile stock={stock} height={14} />}</span>
+        {b.h >= 58 && <span className={`mf-tile__bu mf-tone is-${side}`}>{spot ? 'Spot only' : buildUpText(stock)}</span>}
+        {b.h >= 72 && !spot && <Spark stock={stock} width={b.w - 46} height={12} />}
+      </span>
+      {!inline && <MiniProfile stock={stock} height={b.h - 10} />}
+    </button>
+  );
+}, (a, b) => a.slot === b.slot && a.side === b.side && a.total === b.total && a.box.x === b.box.x && a.box.y === b.box.y && a.box.w === b.box.w && a.box.h === b.box.h
+  && a.stock.symbol === b.stock.symbol && a.stock.changePct === b.stock.changePct && a.stock.source === b.stock.source && a.stock.buildUp === b.stock.buildUp && a.stock.rank === b.stock.rank
+  && a.stock.sector === b.stock.sector && a.stock.candles.length === b.stock.candles.length && sameProfile(a.stock, b.stock));
+
+/** The five strikes nearest spot. */
+const nearestRows = (stock: FlowStock) => [...stock.profile].sort((a, b) => Math.abs(a.strike - stock.spot) - Math.abs(b.strike - stock.spot)).slice(0, 5).sort((a, b) => a.strike - b.strike);
+function sameProfile(a: FlowStock, b: FlowStock): boolean {
+  if (a.profile === b.profile && a.spot === b.spot) return true;
+  const x = nearestRows(a);
+  const y = nearestRows(b);
+  return a.profile.length === b.profile.length && x.length === y.length && x.every((row, i) => row.strike === y[i].strike && row.put === y[i].put && row.call === y[i].call);
+}
 
 /** A few bars of option open interest by strike around spot (puts and calls), spot marked: the small tile's profile. */
 function MiniProfile({ stock, height }: { stock: FlowStock; height: number }) {
   const all = stock.profile;
   if (all.length < 2) return <span className="mf-miniprof is-empty" />;
-  // The five strikes nearest spot.
-  const nearest = [...all].sort((a, b) => Math.abs(a.strike - stock.spot) - Math.abs(b.strike - stock.spot)).slice(0, 5).sort((a, b) => a.strike - b.strike);
+  const nearest = nearestRows(stock);
   const largest = Math.max(1, ...nearest.map(row => row.put + row.call));
   const w = 22;
   const rh = Math.min(7, height / nearest.length);
@@ -736,7 +775,7 @@ const DiagramCard = memo(function DiagramCard({ stock, side, box, demo = false }
   const focus = useFlowFocus();
   const held = stock.checks.filter(check => check.pass).length;
   const counted = stock.checks.filter(check => check.pass != null).length;
-  const chartW = Math.round(box.w * (box.w < 300 ? 0.46 : 0.54));
+  const chartW = Math.round(box.w * (box.w < 300 ? 0.46 : 0.5));
   const chartH = Math.max(40, box.h - 20 - 34);
   const compact = box.h < 172;
   return (
@@ -748,7 +787,7 @@ const DiagramCard = memo(function DiagramCard({ stock, side, box, demo = false }
         onFocus={() => focus.hoverSymbol(stock.symbol, 'key')} onBlur={() => focus.hoverSymbol(null, 'key')}
         onClick={() => focus.togglePin(stock.symbol, 'card')}>
         <span className="mf-dgcard__left">
-          <span className="mf-dgcard__id"><SymbolMark symbol={stock.symbol} kind={stock.kind} size={22} showTitle={false} className="mf-logo" /><b>{stock.symbol}</b>{demo && <span className="mf-demo" data-ui-tip="Demo: the line and futures figures are a sample until this stock's future is read">Demo</span>}<small>{stock.sectorLabel}</small></span>
+          <span className="mf-dgcard__id"><SymbolMark symbol={stock.symbol} kind={stock.kind} size={20} showTitle={false} className="mf-logo" /><b>{stock.symbol}</b>{demo && <span className="mf-demo" data-ui-tip="Demo: the line and futures figures are a sample until this stock's future is read">Demo</span>}{box.w >= 340 && <small>{stock.sectorLabel}</small>}</span>
           <span className="mf-dgcard__badges">
             <span className={`mf-badge is-${side}`}>{side === 'bullish' ? 'Bullish' : 'Bearish'}</span>
             <Ring held={held} counted={counted} />
@@ -797,7 +836,7 @@ function RangeBar({ stock }: { stock: FlowStock }) {
 }
 
 /** 5-minute candles from the minute closes, with the base (previous close or window start), the zone and S1/R1. */
-export function CandleChart({ stock, width, height, levels = true }: { stock: FlowStock; width: number; height: number; levels?: boolean }) {
+export const CandleChart = memo(function CandleChart({ stock, width, height, levels = true }: { stock: FlowStock; width: number; height: number; levels?: boolean }) {
   const minute = windowCandles(stock);
   if (minute.length < 3) return <span className="mf-candles is-empty">{stock.futures === 'pending' ? 'Loading future…' : stock.futures === 'failed' ? 'Could not load future' : 'No line yet'}</span>;
   const span = minute.length > 120 ? 5 : minute.length > 30 ? 2 : 1;
@@ -848,4 +887,7 @@ export function CandleChart({ stock, width, height, levels = true }: { stock: Fl
       <circle className="mf-candles__last" cx={x(candles.length - 1)} cy={y(candles[candles.length - 1].close)} r="2.5" />
     </svg>
   );
-}
+}, (a, b) => a.width === b.width && a.height === b.height && a.levels === b.levels && a.stock.symbol === b.stock.symbol && a.stock.futures === b.stock.futures && a.stock.changePct === b.stock.changePct
+  && a.stock.candles.length === b.stock.candles.length && a.stock.candles[0]?.at === b.stock.candles[0]?.at && a.stock.fut?.priceFrom === b.stock.fut?.priceFrom && a.stock.fut?.from === b.stock.fut?.from
+  && a.stock.support?.strike === b.stock.support?.strike && a.stock.resistance?.strike === b.stock.resistance?.strike
+  && a.stock.zone?.from === b.stock.zone?.from && a.stock.zone?.low === b.stock.zone?.low && a.stock.zone?.high === b.stock.zone?.high);

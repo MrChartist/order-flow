@@ -3,7 +3,8 @@ import { BellIcon } from '@/assets/svg/icons';
 import { CapsuleSegmented } from '@/components/common/CapsuleSegmented';
 import { SymbolMark } from '@/components/common/SymbolMark';
 import { SIGNAL_LABEL, type FlowSignal, type SignalKind } from './signals';
-import { clockOf } from './marketFlowModel';
+import { FlowBreadth } from './FlowBreadth';
+import { clockOf, type MarketFlow } from './marketFlowModel';
 import { StarButton } from './StarButton';
 import { useWatchlist } from './watchlist';
 
@@ -11,7 +12,7 @@ const KINDS: readonly SignalKind[] = ['build', 'burst', 'volume', 'high', 'low',
 const LIMIT = 200;
 
 /** The session's moments, newest first. */
-export function FlowRadar({ signals, onOpen, alerts, onAlerts }: { signals: readonly FlowSignal[]; onOpen: (symbol: string) => void; alerts: boolean; onAlerts: (on: boolean) => void }) {
+export function FlowRadar({ flow, onMoment, signals, onOpen, alerts, onAlerts }: { flow: MarketFlow; onMoment: (at: number) => void; signals: readonly FlowSignal[]; onOpen: (symbol: string) => void; alerts: boolean; onAlerts: (on: boolean) => void }) {
   const watchlist = useWatchlist();
   const [kind, setKind] = useState<SignalKind | 'all'>('all');
   const [starred, setStarred] = useState(false);
@@ -28,6 +29,7 @@ export function FlowRadar({ signals, onOpen, alerts, onAlerts }: { signals: read
         </button>
         <span className="mf-panel__count">What happened, by fixed rules. Not advice.</span>
       </header>
+      <FlowBreadth flow={flow} onMoment={onMoment} />
       <ol className="mf-radar">{rows.slice(0, LIMIT).map(signal => <Moment key={signal.id} signal={signal} onOpen={onOpen} />)}</ol>
       {rows.length === 0 && <p className="mf-panel__none">{starred && !watchlist.size ? 'Star a name to follow it here.' : 'Nothing yet this session.'}</p>}
       {rows.length > LIMIT && <p className="mf-panel__none">The latest {LIMIT} of {rows.length}. Narrow by kind to see the rest.</p>}

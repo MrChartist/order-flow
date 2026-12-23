@@ -50,8 +50,21 @@ export function screen(stocks: readonly FlowStock[], filter: ScreenFilter, sort:
     .map(item => item.stock);
 }
 
-/** The rows on screen as CSV, plain figures. */
-export function toCsv(stocks: readonly FlowStock[]): string {
-  const cell = (value: number | string | null) => (value == null ? '' : typeof value === 'number' ? String(Math.round(value * 100) / 100) : /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
-  return [['Name', 'Sector', ...COLUMNS.map(column => column.label)].join(','), ...stocks.map(stock => [stock.name, stock.sectorLabel, ...COLUMNS.map(column => column.value(stock))].map(cell).join(','))].join('\n');
+type Cell = number | string | null;
+/** Rows as CSV, plain figures. */
+export function csvOf(rows: ReadonlyArray<readonly Cell[]>): string {
+  const cell = (value: Cell) => (value == null ? '' : typeof value === 'number' ? String(Math.round(value * 100) / 100) : /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+  return rows.map(row => row.map(cell).join(',')).join('\n');
+}
+export const toCsv = (stocks: readonly FlowStock[]): string =>
+  csvOf([['Name', 'Sector', ...COLUMNS.map(column => column.label)], ...stocks.map(stock => [stock.name, stock.sectorLabel, ...COLUMNS.map(column => column.value(stock))])]);
+
+export function saveCsv(name: string, text: string) {
+  // The mark tells a spreadsheet the file is UTF-8 (₹).
+  const url = URL.createObjectURL(new Blob(['\uFEFF', text], { type: 'text/csv' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

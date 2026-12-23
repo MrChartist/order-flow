@@ -551,7 +551,8 @@ export function createDhanProvider(universe) {
         if (!q && !(prev?.prevOi > 0)) continue;
         const row = rows.get(strike) ?? { strike };
         row[side === 0 ? 'call' : 'put'] = {
-          ltp: q?.ltp ?? prev?.prevClose ?? 0, prevClose: prev?.prevClose ?? positive(q?.prevClose),
+          // Untraded today: the last session's close, which a split has restated; the quote still holds the old price.
+          ltp: (q?.volume > 0 ? q.ltp : prev?.prevClose ?? q?.ltp) ?? 0, prevClose: prev?.prevClose ?? positive(q?.prevClose),
           oi: q?.oi ?? prev?.prevOi ?? 0, prevOi: before.size ? prev?.prevOi ?? 0 : null,
           volume: q?.volume ?? 0, prevVolume: null, avgPrice: q?.atp ?? 0, iv: null,
           bid: q?.bid ?? 0, ask: q?.ask ?? 0, bidQty: q?.topBid ?? 0, askQty: q?.topAsk ?? 0,

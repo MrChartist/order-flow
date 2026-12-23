@@ -94,8 +94,8 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>Screener and radar</h3>
-      The same market as a table you can sort, filter and save as CSV, and as a list of what just happened, with desktop alerts for the stocks you star.
+      <h3>Screener, options and radar</h3>
+      The same market as a table you can sort, filter and save as CSV; every option contract, with the unusual ones first; and a list of what just happened, with desktop alerts for the stocks you star.
     </td>
     <td width="50%" valign="top">
       <h3>Time machine</h3>
@@ -183,7 +183,7 @@ Pick how far you want to go. Each step stands on its own.
 | **Big cards** | The same names in full: the move, the futures price, conviction (how many checks hold), support, resistance and the zone where open interest was added, with 5-minute candles. |
 | **Hover / click** | Hover any tile, card or line to light its path and open its detail; click to pin it. |
 | **Nifty 50 / All F&O** | The universe: the NIFTY 50 constituents (`src/features/market-flow/nifty50.ts`) or all 232 F&O underlyings. Remembered per browser. |
-| **Board / Screener / Radar** | Three views of the same market. Radar's number is what happened in the last 15 minutes. |
+| **Board / Screener / Options / Radar** | Four views of the same market. Options lists every contract traded today: unusual volume, positions opened and closed, premium traded. Radar has the market's breadth through the day (click it to go to that minute) and the moments. Radar's number is what happened in the last 15 minutes. |
 | **Day / 1h / 15m** | The window every move and build-up is measured over. |
 | **Search** | `Ctrl K`, `⌘K` or `/`: type a few letters, Enter opens the full detail. |
 | **Star** | Puts a stock on your watchlist, kept in this browser. Radar can show only those, and alert you on them. |
@@ -259,7 +259,7 @@ npm run build && npm start      # http://127.0.0.1:8787
 - **First start.** The board is up in a few seconds. The day's earlier minutes take three to five minutes to fill in. They are kept on disk: a restart shows them at once and checks them in the background.
 - **Options.** Strikes near the money, and those with heavy open interest, are read every minute; the far ones take turns.
 - **Buys and sells.** Counted from the live trades since the server started. Dhan has no history of them, so start the server before 09:15 to have the whole day.
-- **The token lasts a day.** When it runs out the page tells you; paste a new one into `.env` and restart.
+- **The token lasts a day.** When it runs out the page tells you; paste a new one into `.env` and it is picked up within half a minute, no restart.
 - **Market data only.** Nothing here can place an order or read your funds.
 
 ### Any of 41 brokers through API Bridge

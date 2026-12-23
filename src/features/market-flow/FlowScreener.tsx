@@ -5,7 +5,7 @@ import { SymbolMark } from '@/components/common/SymbolMark';
 import { fmtPrice } from '@/utils/formatters';
 import { buildUpText, ChangeText, DotMeter, TickFlash } from './FlowParts';
 import { levelText, type FlowBucket, type FlowStock, type MarketFlow } from './marketFlowModel';
-import { COLUMNS, priceOf, screen, toCsv, vwapGap, type ScreenFilter, type ScreenSort } from './screenerModel';
+import { COLUMNS, priceOf, saveCsv, screen, toCsv, vwapGap, type ScreenFilter, type ScreenSort } from './screenerModel';
 import { StarButton } from './StarButton';
 import { useWatchlist } from './watchlist';
 
@@ -13,16 +13,6 @@ const BUCKETS: ReadonlyArray<{ value: FlowBucket | 'all'; label: string }> = [
   { value: 'all', label: 'All' }, { value: 'LONG_BUILD', label: 'Long build-up' }, { value: 'SHORT_COVER', label: 'Short covering' },
   { value: 'SHORT_BUILD', label: 'Short build-up' }, { value: 'LONG_UNWIND', label: 'Long unwinding' },
 ];
-
-function save(flow: MarketFlow, rows: readonly FlowStock[]) {
-  // The mark tells a spreadsheet the file is UTF-8 (₹).
-  const url = URL.createObjectURL(new Blob(['\uFEFF', toCsv(rows)], { type: 'text/csv' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `order-flow-${flow.date}-${flow.window}.csv`;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 /** Every name as a row: sort on any figure, narrow by build-up, sector or watchlist, take it away as CSV. */
 export function FlowScreener({ flow, onOpen }: { flow: MarketFlow; onOpen: (symbol: string) => void }) {
@@ -43,7 +33,7 @@ export function FlowScreener({ flow, onOpen }: { flow: MarketFlow; onOpen: (symb
         </select>
         <button type="button" className={`mf-btn${filter.starred ? ' is-on' : ''}`} aria-pressed={filter.starred} onClick={() => set({ starred: !filter.starred })}>Watchlist {watchlist.size}</button>
         <span className="mf-panel__count" role="status">{rows.length} of {flow.stocks.length}</span>
-        <button type="button" className="mf-btn" disabled={!rows.length} onClick={() => save(flow, rows)}><DownloadSimpleIcon size={14} aria-hidden="true" /> CSV</button>
+        <button type="button" className="mf-btn" disabled={!rows.length} onClick={() => saveCsv(`order-flow-${flow.date}-${flow.window}.csv`, toCsv(rows))}><DownloadSimpleIcon size={14} aria-hidden="true" /> CSV</button>
       </header>
       <div className="mf-table__wrap" tabIndex={0} role="region" aria-label="Every underlying">
         <table className="mf-table">

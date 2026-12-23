@@ -12,6 +12,7 @@ import type { Underlying } from '@/lib/underlyings';
 import { FlowActionsContext } from './flowActions';
 import { FlowBoard, type FlowLayout } from './FlowBoard';
 import { FlowDetail } from './FlowDetail';
+import { FlowOptions } from './FlowOptions';
 import { FlowRadar, useAlerts } from './FlowRadar';
 import { FlowScreener } from './FlowScreener';
 import { FlowSearch } from './FlowSearch';
@@ -40,8 +41,8 @@ import '../underlying/pages-finish.css';
  * of small tiles ranked by the move and one or two large cards. Hovering a
  * tile lights its line and opens its detail; hovering a line lights its tile.
  *
- * Around the board: the same names as a table (Screener) and the session's
- * moments (Radar), a time machine under all three, a search on Ctrl/⌘ K, and
+ * Around the board: the same names as a table (Screener), the market's options
+ * (Options), breadth and the session's moments (Radar), a time machine under all three, a search on Ctrl/⌘ K, and
  * one name in full (FlowDetail) from any of them.
  *
  * The page keeps no figures of its own. The market file and the futures are
@@ -52,8 +53,8 @@ import '../underlying/pages-finish.css';
  */
 
 const CHART = { named: DEFAULT_FLOW_SETTINGS.named, lines: DEFAULT_FLOW_SETTINGS.lines };
-type View = 'board' | 'screener' | 'radar';
-const VIEWS = ['board', 'screener', 'radar'] as const;
+type View = 'board' | 'screener' | 'options' | 'radar';
+const VIEWS = ['board', 'screener', 'options', 'radar'] as const;
 const WINDOWS: Array<{ value: FlowWindow; label: string; title: string }> = [
   { value: 'day', label: 'Day', title: 'Since the previous close' },
   { value: '1h', label: '1h', title: 'Over the last hour' },
@@ -71,9 +72,9 @@ const UNIVERSES: Array<{ value: FlowUniverse; label: string; title: string }> = 
   { value: 'fno', label: 'All F&O', title: 'Every F&O underlying: stocks and indices' },
 ];
 
-/** The wordmark: Order Flow in the website's heading face, the Mr. Chartist dot, and who made it. */
 /** Sources that replay or simulate: only there may sample cards stand in while futures load. */
 const SAMPLED = new Set(['demo', 'recorded', 'archive']);
+/** The wordmark: Order Flow in the website's heading face, the Mr. Chartist dot, and who made it. */
 const BRAND = (
   <a className="mf-brand" href="https://mrchartist.com/open-source/order-flow" target="_blank" rel="noreferrer" aria-label="Order Flow by Mr. Chartist">
     <span className="mf-brand__dot" aria-hidden="true" />
@@ -128,7 +129,7 @@ export function MarketFlowPage({ universe }: MarketFlowPageProps) {
   // The figure on the Radar tab: what is new, not the day's pile.
   const recent = useMemo(() => { const from = (cut ?? liveEdge ?? 0) - 15 * 60_000; return signals.filter(signal => signal.at > from).length; }, [signals, cut, liveEdge]);
   const views = (
-    <CapsuleSegmented<View> options={[{ value: 'board', label: 'Board' }, { value: 'screener', label: 'Screener' }, { value: 'radar', label: 'Radar', count: recent || undefined, title: 'Moments in the last 15 minutes' }]}
+    <CapsuleSegmented<View> options={[{ value: 'board', label: 'Board' }, { value: 'screener', label: 'Screener' }, { value: 'options', label: 'Options', title: 'Unusual option activity across the market' }, { value: 'radar', label: 'Radar', count: recent || undefined, title: 'Moments in the last 15 minutes' }]}
       value={view} onChange={setView} ariaLabel="View" groupId="flow-view" size="page" className="ui-flow-views" />
   );
   const windows = <CapsuleSegmented options={WINDOWS} value={win} onChange={setWin} ariaLabel="Window" groupId="flow-window" size="page" className="ui-flow-window" />;
@@ -155,7 +156,8 @@ export function MarketFlowPage({ universe }: MarketFlowPageProps) {
         {view === 'board' || !flow ? <FlowBoard key={scope} flow={flow} settings={CHART} layout={layout} status={status} samples={SAMPLED.has(read.provider?.id ?? '')} /> : (
           <div className="mf-board mf-sheet">
             <div className="mf-sheet__status">{status}</div>
-            {view === 'screener' ? <FlowScreener flow={flow} onOpen={openDetail} /> : <FlowRadar signals={signals} onOpen={openDetail} alerts={alerts} onAlerts={on => void askAlerts(on)} />}
+            {view === 'screener' ? <FlowScreener flow={flow} onOpen={openDetail} /> : view === 'options' ? market && <FlowOptions flow={flow} market={market} past={cut != null} onOpen={openDetail} />
+              : <FlowRadar flow={flow} onMoment={setCut} signals={signals} onOpen={openDetail} alerts={alerts} onAlerts={on => void askAlerts(on)} />}
           </div>
         )}
         {open != null && liveEdge != null && <FlowTimeline open={open} edge={liveEdge} cut={cut} onCut={setCut} />}

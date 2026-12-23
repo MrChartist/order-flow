@@ -156,6 +156,32 @@
   .mf-detail__main { height: 420px; }
   .mf-detail__side { overflow: visible; border-left: 0; border-top: 1px solid var(--tool-line); }
   .mf-panel__bar { padding-inline: 12px; overflow-x: auto; flex-wrap: nowrap; }
-  .mf-radar { padding-inline: 12px; }
+  .mf-panel__bar > * { flex: none; white-space: nowrap; }
+  .mf-radar, .mf-breadth { padding-inline: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .mf-status__live i, .mf-veil { animation: none; } }
+
+/* ── Options and breadth ── */
+.ui-flow .mf-table.is-options { min-width: 1060px; }
+.mf-panel__hint { padding: 0 16px 10px; font-size: 12px; color: var(--text-muted); }
+.mf-breadth { flex: none; padding: 0 16px 8px; }
+.mf-breadth p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--text); }
+.mf-breadth p span { display: inline-flex; align-items: center; gap: 5px; }
+.mf-breadth p i { width: 8px; height: 8px; border-radius: 2px; }
+.mf-breadth p i.is-up { background: var(--flow-up); }
+.mf-breadth p i.is-down { background: var(--flow-down); }
+.mf-breadth small { font-size: 12px; color: var(--text-muted); }
+.mf-breadth svg { display: block; cursor: pointer; }
+.mf-breadth path { fill-opacity: 0.3; stroke-width: 1.5; }
+.mf-breadth svg .is-up { fill: var(--flow-up); stroke: var(--flow-up); }
+.mf-breadth svg .is-down { fill: var(--flow-down); stroke: var(--flow-down); }
+.mf-breadth circle { stroke-width: 0; }
+.mf-breadth line { stroke: color-mix(in srgb, var(--text) 35%, transparent); }
+.mf-breadth text { font-size: 11px; fill: var(--text-muted); }
+
+/* The names on the large cards: a wide logo gives way to them. */
+.ui-flow :is(.mf-dgcard, .mf-tall) .mf-logo.is-wide { width: var(--mark-size); min-width: var(--mark-size); max-width: var(--mark-size); padding: 1px; }
+.ui-flow :is(.mf-dgcard, .mf-tall) .mf-logo.is-wide .ui-symbol-mark__art { max-width: calc(var(--mark-size) - 2px); max-height: calc(var(--mark-size) - 2px); }
+.ui-flow .mf-dgcard__id { gap: 5px; }
+.ui-flow .mf-dgcard__id b { flex: 0 1 auto; font-size: 13.5px; letter-spacing: 0; }
+.ui-flow .mf-dgcard__id small { flex: 1 1000 0; }
