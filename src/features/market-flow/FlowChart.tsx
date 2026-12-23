@@ -63,7 +63,7 @@ export const FlowChart = memo(function FlowChart({ flow, settings, width, height
 
   // Geometry: the zero rule at the board's middle when the chart is on a desktop board, else the plot's middle.
   const labelled = [...named.up, ...named.down, ...(index ? [index] : [])];
-  const gutter = Math.ceil(Math.max(8, ...labelled.map(stock => endLabel(stock.symbol, stock.changePct).length)) * CHAR_W + 22);
+  const gutter = Math.ceil(Math.max(8, ...labelled.map(stock => endLabel(stock.symbol, stock.changePct).length)) * CHAR_W + 32);
   const xT0 = LEFT;
   const xT1 = Math.max(xT0 + 120, width - gutter);
   const zeroY = headH > 0 ? (height - headH) / 2 : (PAD_TOP + height - AXIS_BOTTOM) / 2;

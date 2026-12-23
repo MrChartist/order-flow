@@ -4,7 +4,8 @@ Order Flow's page talks only to its own server. The server gets every number fro
 
 - The contract, with units and field meanings: [`server/providers/types.mjs`](server/providers/types.mjs)
 - A working example (simulated): [`server/providers/demo.mjs`](server/providers/demo.mjs)
-- A real broker example: [`server/providers/upstox.mjs`](server/providers/upstox.mjs)
+- A live broker example, with streaming and batches: [`server/providers/dhan.mjs`](server/providers/dhan.mjs)
+- A plain REST broker example: [`server/providers/upstox.mjs`](server/providers/upstox.mjs)
 - The starting point: [`server/providers/template.mjs`](server/providers/template.mjs)
 
 ## The quick way: any API, no code
@@ -28,7 +29,7 @@ The full list of settings is in the README, under [Connect any API](README.md#co
 | `init()` *(optional)* | once at start | Load instrument lists, check credentials. Throw with a clear message if something is missing. |
 | `expiries(u)` | once per session per underlying | Live option expiries, ascending `YYYY-MM-DD`. |
 | `optionChain(u, expiry)` | every minute per underlying | `{ expiry, at, spot, prevClose, atm, strikes: [{ strike, call, put }] }`. Each leg: `ltp, prevClose, oi, prevOi, volume, prevVolume, avgPrice, iv, bid, ask, bidQty, askQty, dayHigh, dayLow, lastTradeAt, delta` (unknown → `null`). |
-| `futures(u, session)` | every 1–2 minutes per underlying | Up to three futures months, nearest first: `{ date, prevClose, prevOi, candles: [{ at, close, oi }] }`. `at` is the candle **start**, epoch ms, ascending; 09:15 is the first minute. |
+| `futures(u, session)` | every 1–2 minutes per underlying | Up to three futures months, nearest first: `{ date, prevClose, prevOi, candles: [{ at, close, oi }] }`. Add `open, high, low, volume` if you have them: the full chart, VWAP and volume signals need them. `at` is the candle **start**, epoch ms, ascending; 09:15 is the first minute. |
 
 Units: prices in **rupees** (not paise), open interest and volume in **units** (shares, not lots), times in **epoch milliseconds**, dates as IST `YYYY-MM-DD`. `u` is a row of `public/underlyings.json`: `{ symbol, name, kind: 'index'|'stock', exch: 'NSE'|'BSE', lot, sector }`.
 
@@ -55,24 +56,18 @@ What matters most for the board:
    - `prevClose`, `prevOi`: the previous session's daily candle;
    - `candles`: the session's 1-minute candles (the intraday endpoint for today, the historical endpoint for an earlier date), as `{ at: start ms, close, oi }`, ascending.
 8. **Units.** Convert paise to rupees, lots to units, ISO strings to epoch ms, and sort candles ascending (many APIs return newest first).
-9. **Rate limits.** The server reads about 220 chains a minute (8 at a time) and each underlying's futures every minute or two. Throttle inside your provider to the broker's limit (see the token bucket in `upstox.mjs`). If the limit is too low for the whole universe, use **Nifty 50** in the page, or cut `public/underlyings.json` down.
+9. **Rate limits.** The server reads about 220 chains a minute (8 at a time) and each underlying's futures every minute or two. Throttle inside your provider to the broker's limit (see `slot` in `upstox.mjs`). If the limit is too low for the whole universe, use **Nifty 50** in the page, or cut `public/underlyings.json` down.
 10. **Check it.** `MF_PROVIDER=<broker> npm run check:provider`, then fix every `FIX` line. Then `MF_PROVIDER=<broker> npm run dev`, open the page and confirm the status line names your broker.
 
 ## Verifying the Upstox adapter
 
-`upstox.mjs` follows Upstox's documentation but has not yet been run against a live account. With your token:
+`npm run check:provider` has passed on a live account (NIFTY, BANKNIFTY, HDFCBANK, RELIANCE, TCS). With your token:
 
 ```bash
 MF_PROVIDER=upstox UPSTOX_ACCESS_TOKEN=... npm run check:provider
 ```
 
-Things to confirm (each is marked `TODO` in the file where it applies):
-
-- [ ] The instrument files load, and `underlying_symbol` matches our symbols for indices (`NIFTY`, `BANKNIFTY`, `SENSEX`, …).
-- [ ] `/v2/option/chain` returns strikes for the nearest expiry; `market_data.oi` and `prev_oi` are in units.
-- [ ] `/v2/market-quote/quotes` gives `last_price` and `net_change` for the underlying (the previous close).
-- [ ] `/v3/historical-candle/intraday/.../minutes/1` returns today's 1-minute futures candles with OI; `/v3/historical-candle/.../minutes/1/<date>/<date>` returns an earlier session's.
-- [ ] The token bucket keeps under the account's rate limit with all 217 underlyings.
+Upstox limits each API to 25 requests a second, 250 a minute and 1,000 every 30 minutes. The adapter stays under all three, so the whole universe takes some minutes to go round; previous closes are read once a day.
 
 ## A prompt for your AI assistant
 
@@ -85,4 +80,6 @@ Paste this into Claude Code, Cursor, Copilot or any coding assistant, in this re
 - At start: `init()`, then a first build of the market file.
 - Every minute while the market moves (or always, for `alwaysLive` providers like the demo): `expiries` (cached per session) and `optionChain` for every underlying, eight at a time, encoded into `/api/market`. In market hours each build is also kept as a minute snapshot for the 15m and 1h windows.
 - On demand: `futures` for `/api/futures/<SYMBOL>`, kept for a minute.
+- `beforeBuild()` *(optional)*: called before each minute's build. Read quotes in batches here and answer `optionChain` from memory.
+- `live()` and `health()` *(optional)*: for a source that streams. `live()` returns the latest reading of every future, twice a second; the server sends on those that moved. See the end of `dhan.mjs`.
 - `now()` *(optional)*: the provider's clock. Only the demo overrides it, to replay a session outside market hours.

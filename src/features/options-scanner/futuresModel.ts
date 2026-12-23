@@ -1,3 +1,4 @@
+import type { FuturesCandle, FuturesSeries } from '@/lib/futuresSeries';
 import { SCAN_WINDOW_MINUTES, SCAN_WINDOW_TOLERANCE_MS, type ScanWindow } from './contractScanModel';
 
 /**
@@ -15,47 +16,8 @@ import { SCAN_WINDOW_MINUTES, SCAN_WINDOW_TOLERANCE_MS, type ScanWindow } from '
  * tolerances), or the day, against the previous session's close.
  */
 
-/** One 1-minute candle of the future: its start, closing price (₹) and open interest (units). */
-interface FuturesCandle { at: number; close: number; oi: number }
-
-export interface FuturesSeries {
-  symbol: string;
-  /** Expiry of the future whose price is read: the nearest listed on or after the session. */
-  contractDate: string;
-  /** Every futures month whose open interest is added, nearest first. */
-  months: string[];
-  /** Previous session's near-month close and all-months open interest, the Day window's base. */
-  prevClose: number | null;
-  prevOi: number | null;
-  /** The session's 1-minute candles, oldest first: near-month close, all-months open interest. */
-  candles: FuturesCandle[];
-}
-
-/** One listed futures month as read: its previous session and its 1-minute candles. */
-export interface FuturesMonth { date: string; prevClose: number | null; prevOi: number | null; candles: FuturesCandle[] }
-
-/**
- * Adds the months together, minute by minute on the near month's candles. A
- * month with no print yet in a minute counts its last open interest — its
- * previous session's before its first candle — as the exchange's open
- * interest stays put until it changes.
- */
-export function combineMonths(symbol: string, months: readonly FuturesMonth[]): FuturesSeries | null {
-  const near = months[0];
-  if (!near) return null;
-  const others = months.slice(1).map(month => ({ ...month, cursor: -1 }));
-  const candles = near.candles.map(candle => {
-    let oi = candle.oi;
-    for (const month of others) {
-      while (month.cursor + 1 < month.candles.length && month.candles[month.cursor + 1].at <= candle.at) month.cursor++;
-      oi += month.cursor >= 0 ? month.candles[month.cursor].oi : month.prevOi ?? 0;
-    }
-    return { at: candle.at, close: candle.close, oi };
-  });
-  // A month listed today has no previous session: it held nothing then.
-  const prevOi = near.prevOi == null ? null : months.reduce((sum, month) => sum + (month.prevOi ?? 0), 0);
-  return { symbol, contractDate: near.date, months: months.map(month => month.date), prevClose: near.prevClose, prevOi, candles };
-}
+export { combineMonths } from '@/lib/futuresSeries';
+export type { FuturesMonth, FuturesSeries } from '@/lib/futuresSeries';
 
 export type FuturesBuildUp = 'LONG_BUILD' | 'SHORT_BUILD' | 'SHORT_COVER' | 'LONG_UNWIND' | 'NEUTRAL';
 

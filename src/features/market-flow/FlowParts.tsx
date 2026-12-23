@@ -18,16 +18,19 @@ export function heatStyle(changePct: number | null | undefined, full = 6): CSSPr
 
 /**
  * A short flash in the direction a move just went, laid over its tile or card:
- * nothing on the first paint, once per change of at least 0.01 point, so a
- * minute's update or a future landing shows where the board moved.
+ * nothing on the first paint, then each time the figure is FLASH_STEP away
+ * from where it last flashed. Prices tick every second: a flash for each
+ * would light the whole board and say nothing.
  */
+const FLASH_STEP = 0.08;
 export function TickFlash({ value }: { value: number | null | undefined }) {
   const previous = useRef(value);
   const [tick, setTick] = useState<{ n: number; dir: 'up' | 'down' } | null>(null);
   useEffect(() => {
     const before = previous.current;
+    if (before != null && value != null && Math.abs(value - before) < FLASH_STEP) return;
     previous.current = value;
-    if (before == null || value == null || Math.abs(value - before) < 0.01) return;
+    if (before == null || value == null) return;
     setTick(held => ({ n: (held?.n ?? 0) + 1, dir: value > before ? 'up' : 'down' }));
   }, [value]);
   return tick ? <span key={tick.n} className={`mf-tick is-${tick.dir}`} aria-hidden="true" /> : null;

@@ -1,5 +1,4 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FlowBoard } from './FlowBoard';
 import { FlowStatus } from './FlowStatus';
@@ -47,7 +46,7 @@ function build(bull: number, bear: number, over: Partial<MarketFlow> = {}): Mark
 
 const SETTINGS = { named: null, lines: 'all' as const };
 const board = (flow: MarketFlow | null, layout: 'diagram' | 'desktop' | 'tablet' | 'phone') => (
-  <MemoryRouter><FlowBoard flow={flow} settings={SETTINGS} layout={layout} status={<p role="status">status</p>} /></MemoryRouter>
+  <FlowBoard flow={flow} settings={SETTINGS} layout={layout} status={<p role="status">status</p>} />
 );
 const tile = (symbol: string) => document.querySelector<HTMLButtonElement>(`.mf-tile[data-sym="${symbol}"]`)!;
 
@@ -96,6 +95,13 @@ describe('the desktop board', () => {
     expect(demos.map(card => card.getAttribute('data-sym'))).toEqual([...flow.bullish.slice(0, 2), ...flow.bearish.slice(0, 2)].map(stock => stock.symbol));
     expect(screen.getAllByText('Demo')).toHaveLength(4);
     expect(container.querySelector('.mf-card.is-holding')).toBeNull();
+  });
+
+  it('never shows sample cards on a live source', () => {
+    const flow = build(4, 3, { featured: { bullish: [], bearish: [] }, futures: { read: 2, unavailable: 0, failed: 0, pending: 5, total: 7, latestAt: null }, provisional: true });
+    const { container } = render(<FlowBoard flow={flow} settings={{ named: 5, lines: 'all' }} layout="desktop" status={null} samples={false} />);
+    expect(container.querySelectorAll('.mf-tile').length).toBeGreaterThan(0);
+    expect(container.querySelector('.is-demo')).toBeNull();
   });
 
   it('says so plainly when a side is empty', () => {

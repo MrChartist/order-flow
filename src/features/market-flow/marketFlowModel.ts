@@ -1,6 +1,8 @@
 import type { Underlying } from '@/lib/underlyings';
 import { isExpirySettled, marketSessionBounds } from '@/lib/marketSession';
+import { bookOf, type LiveBook, type LiveTick } from '@/lib/futuresSeries';
 import type { ContractMarket, ContractSeries } from '../options-scanner/contractScanModel';
+import { optionInsight, type OptionInsight } from './insights';
 import { readFuturesWindow, type FuturesBuildUp, type FuturesReading, type FuturesSeries } from '../options-scanner/futuresModel';
 
 /**
@@ -41,7 +43,6 @@ export interface FlowSettings {
 
 /** The move a window must show before an underlying is called bullish or bearish rather than rangebound. */
 export const FLOOR_DEFAULT: Record<FlowWindow, number> = { day: 0.5, '1h': 0.3, '15m': 0.15 };
-export const NAMED_COUNTS = [3, 5, 8] as const;
 export const DEFAULT_FLOW_SETTINGS: FlowSettings = { window: 'day', scope: 'all', floorPct: null, named: null, lines: 'all' };
 /** How many underlyings each side shows as a large card. */
 export const FEATURED_PER_SIDE = 3;
@@ -53,7 +54,6 @@ export const FEATURED_PER_SIDE = 3;
 export const FEATURED_HOLD_SHARE = 0.9;
 /** The session the chart and the readings span ends at 15:30 IST: later candles are the closing session's. */
 export const SESSION_END_MINUTE = 15 * 60 + 30;
-export const WINDOW_LABEL: Record<FlowWindow, string> = { day: 'Day', '1h': '1 hour', '15m': '15 minutes' };
 export const WINDOW_SCOPE: Record<FlowWindow, string> = { day: 'since the previous close', '1h': 'over the last hour', '15m': 'over the last 15 minutes' };
 /** Minutes each window spans across the plane; the day is the whole session. */
 export const SCAN_MINUTES: Record<FlowWindow, number> = { day: 375, '1h': 60, '15m': 15 };
@@ -92,7 +92,7 @@ export interface FlowCheck {
   note: string;
 }
 
-export interface FlowCandle { at: number; close: number; oi: number }
+export interface FlowCandle { at: number; close: number; oi: number; volume?: number }
 
 export interface FlowProfileRow { strike: number; put: number; call: number }
 
@@ -162,6 +162,10 @@ export interface FlowStock {
   /** Place on its side by the size of the move (futures first, then spot-only), 1 the largest; null off the sides. */
   rank: number | null;
   candles: readonly FlowCandle[];
+  /** Max pain, implied volatility and the move priced in, from the same chain as the levels. */
+  insight?: OptionInsight;
+  /** The order book and traded sides, when the provider streams them; null otherwise and when looking back in time. */
+  live?: LiveBook | null;
 }
 
 export interface FlowSector {
@@ -202,19 +206,29 @@ export interface FlowBuildOptions {
   failed?: ReadonlySet<string>;
   /** The clock, for which expiries have settled. */
   now?: number;
+  /** The latest live readings, by symbol. */
+  ticks?: ReadonlyMap<string, LiveTick>;
 }
 
 export const BUCKET_SIDE: Record<FlowBucket, Exclude<FlowSide, 'rangebound'>> = {
   LONG_BUILD: 'bullish', SHORT_COVER: 'bullish', SHORT_BUILD: 'bearish', LONG_UNWIND: 'bearish',
 };
-/** Each side's buckets, positions opened first. */
-export const SIDE_BUCKETS: Record<Exclude<FlowSide, 'rangebound'>, FlowBucket[]> = {
-  bullish: ['LONG_BUILD', 'SHORT_COVER'], bearish: ['SHORT_BUILD', 'LONG_UNWIND'],
-};
 
 const INDEX_SECTOR = 'index';
 const pct = (now: number, from: number | null) => (from != null && from > 0 ? ((now - from) / from) * 100 : null);
 const sign = (value: number | null | undefined): -1 | 0 | 1 => (value == null || !(Math.abs(value) > 1e-9) ? 0 : value > 0 ? 1 : -1);
+
+const indexed = new WeakMap<ContractMarket, Map<string, ContractSeries[]>>();
+/** A market file's series by symbol, indexed once per file: the board asks for every name on every redraw. */
+function seriesBySymbol(market: ContractMarket): Map<string, ContractSeries[]> {
+  let map = indexed.get(market);
+  if (!map) {
+    map = new Map();
+    for (const series of market.series) { const list = map.get(series.symbol); if (list) list.push(series); else map.set(series.symbol, [series]); }
+    indexed.set(market, map);
+  }
+  return map;
+}
 
 /**
  * The nearest live expiry's series for a symbol: the one the levels are read
@@ -227,8 +241,8 @@ export function nearSeries(market: ContractMarket, symbol: string, now: number =
   let best: ContractSeries | null = null;
   let expiring: ContractSeries | null = null;
   const clock = Math.max(now, market.at);
-  for (const series of market.series) {
-    if (series.symbol !== symbol || series.expiry < market.date) continue;
+  for (const series of seriesBySymbol(market).get(symbol) ?? []) {
+    if (series.expiry < market.date) continue;
     // The derivatives close itself counts: a file stamped 15:40 on expiry day is the expiring series' final print.
     if (series.expiry === market.date && (isExpirySettled(series.expiry, clock) || clock >= marketSessionBounds(Date.parse(`${market.date}T12:00:00+05:30`)).close)) {
       expiring = series;
@@ -389,6 +403,24 @@ const checksHeld = (checks: FlowCheck[]) => {
 /** Strength weights: the move, the open interest that moved with it, the checks that hold. */
 export const STRENGTH_WEIGHTS = { move: 0.45, conviction: 0.35, checks: 0.2 } as const;
 
+interface ChainReading extends Pick<FlowStock, 'options' | 'support' | 'support2' | 'resistance' | 'resistance2' | 'profile'> { spot: number }
+const chains = new WeakMap<ContractSeries['quotes'], ChainReading>();
+/** What the board reads off one chain. A chain changes once a minute and the board redraws every second, so it is read once. */
+function chainReading(series: ContractSeries): ChainReading {
+  const held = chains.get(series.quotes);
+  if (held && held.spot === series.spot) return held;
+  let putOi = 0; let callOi = 0; let putOiAdded: number | null = null; let callOiAdded: number | null = null;
+  for (const quote of series.quotes) {
+    if (quote.side === 'PE') { putOi += quote.oi; if (quote.prevOi != null) putOiAdded = (putOiAdded ?? 0) + quote.oi - quote.prevOi; }
+    else { callOi += quote.oi; if (quote.prevOi != null) callOiAdded = (callOiAdded ?? 0) + quote.oi - quote.prevOi; }
+  }
+  const [support, support2] = heaviestLevels(series, 'PE', series.spot);
+  const [resistance, resistance2] = heaviestLevels(series, 'CE', series.spot);
+  const reading = { spot: series.spot, options: { putOi, callOi, putOiAdded, callOiAdded, pcr: callOi > 0 ? putOi / callOi : null }, support, support2, resistance, resistance2, profile: oiProfile(series) };
+  chains.set(series.quotes, reading);
+  return reading;
+}
+
 export function buildMarketFlow(
   market: ContractMarket,
   futures: ReadonlyMap<string, FuturesSeries | null>,
@@ -421,13 +453,7 @@ export function buildMarketFlow(
     const source: FlowStock['source'] = fut ? 'futures' : changePct != null ? 'spot' : null;
     const side = sideOf(changePct, floor);
 
-    let putOi = 0; let callOi = 0; let putOiAdded: number | null = null; let callOiAdded: number | null = null;
-    for (const quote of series.quotes) {
-      if (quote.side === 'PE') { putOi += quote.oi; if (quote.prevOi != null) putOiAdded = (putOiAdded ?? 0) + quote.oi - quote.prevOi; }
-      else { callOi += quote.oi; if (quote.prevOi != null) callOiAdded = (callOiAdded ?? 0) + quote.oi - quote.prevOi; }
-    }
-    const [support, support2] = heaviestLevels(series, 'PE', series.spot);
-    const [resistance, resistance2] = heaviestLevels(series, 'CE', series.spot);
+    const { options: optionTotals, support, support2, resistance, resistance2, profile } = chainReading(series);
     const candles: readonly FlowCandle[] = held?.candles ?? [];
     const zoneRead = side && side !== 'rangebound' ? readZone(candles, side) : { zone: null, note: null };
     const sector = item.kind === 'index' ? INDEX_SECTOR : item.sector ?? 'other';
@@ -437,10 +463,12 @@ export function buildMarketFlow(
       lot: series.lot, expiry: series.expiry, spot: series.spot, prevClose: series.spotPrevClose, spotChangePct,
       fut, futDay, futHour, futQuarter, futures: futuresState,
       changePct, source, oiChangePct: fut?.oiChangePct ?? null, buildUp: fut?.buildUp ?? null, side,
-      options: { putOi, callOi, putOiAdded, callOiAdded, pcr: callOi > 0 ? putOi / callOi : null },
+      options: optionTotals,
       support, support2, resistance, resistance2,
       zone: futuresState === 'read' ? zoneRead.zone : null,
-      profile: oiProfile(series),
+      profile,
+      insight: optionInsight(series),
+      live: bookOf(options.ticks?.get(item.symbol)),
       zoneNote: side === 'rangebound' || side == null ? null : futuresState === 'pending' ? 'the future is not loaded yet' : futuresState === 'unavailable' ? 'no future is listed for it' : futuresState === 'failed' ? 'its future could not be loaded' : zoneRead.note,
       candles,
     });

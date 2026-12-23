@@ -1,5 +1,4 @@
-import type { KeyboardEvent } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import './capsule-segmented.css';
 
 export interface CapsuleOption<T extends string> {
@@ -30,7 +29,7 @@ interface CapsuleSegmentedProps<T extends string> {
   value: T | '';
   onChange: (next: T) => void;
   ariaLabel: string;
-  /** Unique per group on the page: the sliding capsule's layoutId. */
+  /** Names the group in the markup, for tests and styles. */
   groupId: string;
   role?: 'radiogroup' | 'tablist';
   /** 'page' matches the page-bar action height; 'panel' is the Customise size. */
@@ -44,13 +43,26 @@ interface CapsuleSegmentedProps<T extends string> {
  * The one segmented control of the option chain: a capsule track with a
  * contrasting neutral capsule that slides between options. The page-bar
  * Simple | Advanced switch and every choice inside Customise are this same
- * component. Its spring is shared by both themes; reduced motion skips it.
+ * component. The slide is measured only when the selection moves, and played
+ * by the browser's own animation; reduced motion skips it.
  */
 export function CapsuleSegmented<T extends string>({
   options, value, onChange, ariaLabel, groupId,
   role = 'radiogroup', size = 'panel', fill = false, className = '',
 }: CapsuleSegmentedProps<T>) {
-  const reduceMotion = useReducedMotion();
+  const track = useRef<HTMLDivElement>(null);
+  const stood = useRef<{ left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const option = track.current?.querySelector<HTMLElement>('.ui-capsule__option.is-active');
+    const pill = option?.querySelector<HTMLElement>('.ui-capsule__pill');
+    const from = stood.current;
+    stood.current = option ? { left: option.offsetLeft, width: option.offsetWidth } : null;
+    if (!option || !pill || !from || !option.offsetWidth || typeof pill.animate !== 'function') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    // From where it stood to where it stands: width by insets, so the round ends are never stretched.
+    const right = option.offsetLeft + option.offsetWidth - from.left - from.width;
+    pill.animate([{ left: `${from.left - option.offsetLeft}px`, right: `${right}px` }, { left: '0px', right: '0px' }], { duration: 260, easing: 'cubic-bezier(0.3, 1.25, 0.5, 1)' });
+  }, [value]);
   const itemRole = role === 'tablist' ? 'tab' : 'radio';
   const tabStop = options.find(option => option.value === value && !option.disabled)?.value
     ?? options.find(option => !option.disabled)?.value;
@@ -78,6 +90,8 @@ export function CapsuleSegmented<T extends string>({
 
   return (
     <div
+      ref={track}
+      data-group={groupId}
       className={`ui-capsule ui-capsule--${size}${fill ? ' ui-capsule--fill' : ''}${className ? ` ${className}` : ''}`}
       role={role}
       aria-label={ariaLabel}
@@ -98,19 +112,7 @@ export function CapsuleSegmented<T extends string>({
             onClick={() => onChange(option.value)}
             onKeyDown={handleKeyDown}
           >
-            {active && (
-              <motion.span
-                className="ui-capsule__pill"
-                layoutId={`ui-capsule-${groupId}`}
-                /* Measure only when the selection moves. Without this, framer
-                   re-measured the pill and every scrolling ancestor on each
-                   re-render of the page: a third of the heatmap's first-load
-                   script time (10 Oct 2026). */
-                layoutDependency={value}
-                transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 520, damping: 38, mass: 0.7 }}
-                aria-hidden="true"
-              />
-            )}
+            {active && <span className="ui-capsule__pill" aria-hidden="true" />}
             <span className="ui-capsule__label">{option.label}</span>
             {option.count != null && <span className="ui-capsule__count">{option.count}</span>}
             {option.badge && <span className={`ui-capsule__badge${option.badgeTone === 'brand' ? ' ui-capsule__badge--brand' : ''}`}>{option.badge}</span>}

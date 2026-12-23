@@ -45,6 +45,12 @@
  * @property {number} at              Candle START, epoch ms (09:15:00 for the first minute).
  * @property {number} close
  * @property {number} oi              Open interest at the candle's close, units.
+ * @property {number} [open]          With high, low and volume: real candles, VWAP and volume in the stock's detail.
+ * @property {number} [high]
+ * @property {number} [low]
+ * @property {number} [volume]        Units traded in the minute.
+ * @property {number} [buy]           Units traded at the ask and, as `sell`, at the bid, where the source sees each trade.
+ * @property {number} [sell]
  *
  * @typedef {Object} FuturesMonth     One futures contract for one session.
  * @property {string} date            The contract's expiry, 'YYYY-MM-DD'.
@@ -63,5 +69,6 @@
  * @property {(u: Underlying, session: string) => Promise<FuturesMonth[]>} futures
  *           The futures months listed on or after `session`, nearest first (at most three).
  *           An empty array means the underlying has no future.
+ * @property {() => Promise<void>} [beforeBuild]  Called before each minute's build: read quotes in batches here, answer optionChain from them.
  */
 export {};

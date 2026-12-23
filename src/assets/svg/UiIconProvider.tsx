@@ -8,8 +8,7 @@ import { IconContext, type IconProps } from '@phosphor-icons/react';
  *   - `aria-hidden`: a bare Phosphor <svg> is otherwise announced by some
  *     screen readers as an unlabelled graphic. Every icon beside text or inside
  *     a named button is decoration. An icon that IS the content must opt out
- *     with `aria-hidden={false}` plus `role="img"` and a label (the named
- *     exports in UiIcons do this for you through `title`).
+ *     with `aria-hidden={false}` plus `role="img"` and a label.
  *   - `focusable="false"`: old Edge/IE tab-stopped inline SVGs.
  *   - `color`/`weight`: one regular cut in the text colour, never a literal.
  */
