@@ -42,11 +42,18 @@ export function slimCss() {
         if (file.type !== 'asset' || !file.fileName.endsWith('.css')) continue;
         const hash = crypto.createHash('sha256').update(String(file.source)).digest('base64url').slice(0, 8);
         const name = file.fileName.replace(/-[\w-]{8}\.css$/, `-${hash}.css`);
+        // A script loaded later lists what it needs, the page's own sheet included. The page has linked that already, and the
+        // script's name would not follow the sheet's new one: the page's own script, loaded as well, stands in its place.
+        const page = path.join(dir, 'index.html');
+        const linked = fs.readFileSync(page, 'utf8').includes(file.fileName);
+        const entry = Object.values(bundle).find(other => other.type === 'chunk' && other.isEntry);
         for (const other of Object.values(bundle)) {
-          if (other.type === 'chunk' && other.code.includes(path.basename(file.fileName))) throw new Error(`${other.fileName} names ${file.fileName}: slimCss cannot rename it.`);
+          if (other.type !== 'chunk' || !other.code.includes(path.basename(file.fileName))) continue;
+          if (!linked || !entry) throw new Error(`${other.fileName} names ${file.fileName}: slimCss cannot rename it.`);
+          const at = path.join(dir, other.fileName);
+          fs.writeFileSync(at, fs.readFileSync(at, 'utf8').replaceAll(file.fileName, entry.fileName));
         }
         fs.renameSync(path.join(dir, file.fileName), path.join(dir, name));
-        const page = path.join(dir, 'index.html');
         fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replaceAll(file.fileName, name));
       }
     },

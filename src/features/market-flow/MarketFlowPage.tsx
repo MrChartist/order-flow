@@ -119,7 +119,9 @@ export function MarketFlowPage({ universe }: MarketFlowPageProps) {
   useAlerts(signals, alerts && cut == null, openDetail);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const typing = event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]');
+      // The chart's own fields are inside its shadow root: the path has the real target.
+      const target = event.composedPath()[0];
+      const typing = target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]');
       if ((event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) || (event.key === '/' && !typing)) { event.preventDefault(); setSearching(true); }
     };
     window.addEventListener('keydown', onKey);

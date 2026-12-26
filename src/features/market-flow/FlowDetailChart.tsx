@@ -1,119 +1,192 @@
-import { useEffect, useRef } from 'react';
-import { CandlestickSeries, createChart, createPriceLine, createSeriesMarkers, HistogramSeries, LineSeries, type ChartApi, type PriceLineHandle, type SeriesApi, type SeriesMarkersHandle } from '@/vendor/lite-charts';
+import { useEffect, useMemo, useRef } from 'react';
+import { createPriceLine, createSeriesMarkers, type SeriesMarkersHandle } from '@/vendor/lite-charts';
+import { INDICATORS } from '@/vendor/lite-charts/indicators';
+import { createWidget, type Widget, type WorkspaceJSON } from '@/vendor/lite-charts/widget';
+import { chartTime, flowDefaults, flowIndicators, rowsOf, rowsAfter, type ChartRow, type FlowReading } from './chartFeed';
+import { readWorkspace, saveWorkspace } from './chartWorkspace';
+import { barsOf } from './detailModel';
+import type { FullCandle } from './feed';
 import { levelText, type FlowStock } from './marketFlowModel';
-import type { Bar } from './detailModel';
 import type { FlowSignal } from './signals';
 
 /*
- * The detail's chart, on Chartist Lite (src/vendor/lite-charts): candles with
- * the session's average price, volume behind them, open interest below, and
- * the running buy-minus-sell where trades were heard live. Loaded only when a
- * detail is opened.
+ * The detail's chart: the whole Chartist Lite workspace (src/vendor/lite-charts)
+ * on Order Flow's own candles. Its toolbar has the minutes a candle, chart
+ * types, every indicator (order blocks among them), drawing tools and price
+ * alerts; the walls, the previous close and the day's moments are Order Flow's,
+ * drawn over it. Loaded only when a detail is opened.
  */
 
 interface FlowDetailChartProps {
+  /** The minutes a candle on offer. */
+  spans: readonly number[];
   stock: FlowStock;
-  bars: readonly Bar[];
+  date: string;
+  /** The session's opening time, which candles are counted from. */
+  open: number;
+  candles: readonly FullCandle[];
   span: number;
+  onSpan: (span: number) => void;
   theme: 'light' | 'dark';
   signals: readonly FlowSignal[];
 }
 
-interface Parts {
-  chart: ChartApi;
-  price: SeriesApi<typeof CandlestickSeries>;
-  vwap: SeriesApi<typeof LineSeries>;
-  volume: SeriesApi<typeof HistogramSeries>;
-  oi: SeriesApi<typeof LineSeries>;
-  delta: SeriesApi<typeof HistogramSeries> | null;
-  markers: SeriesMarkersHandle;
-  lines: PriceLineHandle[];
-  fitted: string;
-  up: string;
-  down: string;
+const MARK: Record<FlowSignal['kind'], string> = { high: 'High', low: 'Low', build: 'OI', burst: 'Fast', volume: 'Vol', turn: 'Turn', level: 'Level' };
+const STORE = 'order-flow';
+
+/** Any CSS colour as #rrggbb, which the chart can make see-through. */
+function hexOf(element: HTMLElement, value: string, fallback: string): string {
+  const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  if (!context || !value) return fallback;
+  const probe = document.createElement('i');
+  probe.style.color = value;
+  element.append(probe);
+  context.fillStyle = getComputedStyle(probe).color;
+  probe.remove();
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+  return `#${[r, g, b].map(part => part.toString(16).padStart(2, '0')).join('')}`;
 }
 
-const seconds = (ms: number) => Math.floor(ms / 1000);
-const MARK: Record<FlowSignal['kind'], string> = { high: 'High', low: 'Low', build: 'OI', burst: 'Fast', volume: 'Vol', turn: 'Turn', level: 'Level' };
-
-export default function FlowDetailChart({ stock, bars, span, theme, signals }: FlowDetailChartProps) {
+export default function FlowDetailChart({ spans, stock, date, open, candles, span, onSpan, theme, signals }: FlowDetailChartProps) {
   const host = useRef<HTMLDivElement>(null);
-  const parts = useRef<Parts | null>(null);
-  const { lot } = stock;
-  const hasDelta = bars.some(bar => bar.delta != null);
+  const widget = useRef<Widget | null>(null);
+  const push = useRef<(() => void) | null>(null);
+  const latest = useRef({ spans, candles, open, span, onSpan, lot: stock.lot });
+  latest.current = { spans, candles, open, span, onSpan, lot: stock.lot };
+  const { symbol } = stock;
+  // Volume and trade sides come with the full series, a moment after the closing prices: the chart opens again with them.
+  const volume = candles.some(candle => candle.volume);
+  const sides = candles.some(candle => candle.buy || candle.sell);
 
   useEffect(() => {
     const element = host.current;
     if (!element) return undefined;
-    const ink = getComputedStyle(element);
-    const token = (name: string) => ink.getPropertyValue(name).trim();
-    // Canvas needs resolved colours: a probe turns any token into one.
-    const probe = document.createElement('i');
-    element.append(probe);
-    const colour = (value: string) => { probe.style.color = value; return getComputedStyle(probe).color; };
-    const up = colour(token('--flow-up') || '#0a8f5c');
-    const down = colour(token('--flow-down') || '#d92d45');
-    const muted = colour(token('--text-muted') || '#777');
-    probe.remove();
-    const chart = createChart(element, {
-      theme, ariaLabel: `${stock.symbol} future today`, colors: { background: 'transparent', up, down },
-      timeScale: { timeZone: 'Asia/Kolkata', rightOffset: 3 }, attribution: true,
-    });
-    const price = chart.addSeries(CandlestickSeries, { title: stock.symbol });
-    const vwap = chart.addSeries(LineSeries, { title: 'VWAP', color: '#d48806', lineWidth: 1.5, lastValueVisible: false, priceLineVisible: false });
-    const volume = chart.addSeries(HistogramSeries, { priceScaleId: 'volume', lastValueVisible: false, priceLineVisible: false });
-    chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-    const oi = chart.addSeries(LineSeries, { title: 'Open interest, lakh', color: '#5b7cfa', lineWidth: 1.5, priceLineVisible: false }, 1);
-    const delta = hasDelta ? chart.addSeries(HistogramSeries, { title: 'Buys less sells, lots', color: muted, priceLineVisible: false, priceFormat: { precision: 0, minMove: 1 } }, 2) : null;
-    chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.12, bottom: 0.2 } });
-    const shares = delta ? [6, 1.5, 1.3] : [6, 1.6];
-    chart.panes().forEach((pane, i) => pane.setStretchFactor(shares[i]));
-    parts.current = { chart, price, vwap, volume, oi, delta, markers: createSeriesMarkers(price), lines: [], fitted: '', up, down };
-    return () => { parts.current = null; chart.remove(); };
-  }, [stock.symbol, theme, hasDelta]);
+    const token = (name: string) => getComputedStyle(element).getPropertyValue(name).trim();
+    const dark = theme === 'dark';
+    const colors = {
+      background: hexOf(element, token('--surface-raised'), dark ? '#141414' : '#ffffff'),
+      up: hexOf(element, token('--flow-up'), '#0a8f5c'), down: hexOf(element, token('--flow-down'), '#d92d45'),
+    };
 
-  useEffect(() => {
-    const held = parts.current;
-    if (!held) return;
-    const time = (bar: Bar) => seconds(bar.at);
-    held.price.setData(bars.map(bar => ({ time: time(bar), open: bar.open, high: bar.high, low: bar.low, close: bar.close })));
-    held.vwap.setData(bars.filter(bar => bar.vwap != null).map(bar => ({ time: time(bar), value: bar.vwap! })));
-    held.volume.setData(bars.map(bar => ({ time: time(bar), value: bar.volume })));
-    held.oi.setData(bars.map(bar => ({ time: time(bar), value: bar.oi / 1e5 })));
-    held.delta?.setData(bars.filter(bar => bar.delta != null).map(bar => ({ time: time(bar), value: Math.round(bar.delta! / Math.max(1, lot)), color: bar.delta! >= 0 ? held.up : held.down })));
-    // The whole session once; after that the reader's own zoom stands while bars arrive.
-    const key = `${stock.symbol}|${span}|${hasDelta}|${theme}`;
-    if (bars.length && held.fitted !== key) { held.fitted = key; held.chart.timeScale().fitContent(); }
-  }, [bars, span, stock.symbol, lot, hasDelta, theme]);
+    let minutes = latest.current.span;
+    let reading: FlowReading = { lot: latest.current.lot, bars: new Map() };
+    let sent: ChartRow[] = [];
+    let send: ((row: ChartRow) => void) | null = null;
+    /** The candles as they stand, at the chart's minutes; the flow indicators read the same bars. */
+    const take = () => {
+      const now = latest.current;
+      const bars = barsOf(now.candles, minutes, now.open);
+      reading = { lot: now.lot, bars: new Map(bars.map(bar => [chartTime(bar.at), bar])) };
+      return rowsOf(bars);
+    };
+
+    const place = { symbol, date, interval: `${minutes}m`, theme };
+    /** The workspace as it opened: until the reader changes it nothing is saved, so better defaults still reach them. */
+    let opened: string | null = null;
+    const textOf = (workspace: WorkspaceJSON) => JSON.stringify({ ...workspace, interval: '' });
+    const save = (workspace: WorkspaceJSON) => {
+      if (opened == null || textOf(workspace) === opened) return;
+      opened = '';
+      saveWorkspace(place, workspace);
+    };
+    const made = createWidget(element, {
+      symbol: { symbol }, interval: `${minutes}m`, theme, timeZone: 'Asia/Kolkata',
+      feed: {
+        intervals: latest.current.spans.map(item => `${item}m`),
+        async getBars({ interval }) {
+          minutes = parseInt(interval, 10);
+          send = null;
+          if (minutes !== latest.current.span) latest.current.onSpan(minutes);
+          sent = take();
+          return sent;
+        },
+        subscribeBars(_request, onBar) {
+          send = onBar;
+          opened ??= textOf(made.save());
+          // The whole session at first; after that the reader's own zoom stands while bars arrive.
+          made.chart.timeScale().fitContent();
+          push.current?.();
+          return () => { send = null; };
+        },
+      },
+      catalog: [...flowIndicators(() => reading), ...INDICATORS],
+      indicators: flowDefaults({ volume, sides }),
+      // One session of one name: the header has the name, and there is no longer range to pick or name to compare.
+      toolbar: { symbol: false, status: false, compare: false, theme: false, ranges: false, goto: false },
+      load: { drawings: () => import('@/vendor/lite-charts/drawings'), extras: () => import('@/vendor/lite-charts/extras') },
+      persist: {
+        key: STORE,
+        storage: {
+          getItem: () => { const held = readWorkspace(place); return held && JSON.stringify(held); },
+          setItem: (_key, text) => save(JSON.parse(text)),
+          removeItem: () => undefined,
+        },
+      },
+      chartOptions: { colors },
+    });
+    widget.current = made;
+    push.current = () => {
+      if (!send) return;
+      const next = take();
+      const tail = rowsAfter(sent, next);
+      const first = !sent.length;
+      sent = next;
+      if (tail) tail.forEach(send);
+      else { made.setData(next, { keepView: true }); if (first) made.chart.timeScale().fitContent(); }
+    };
+    return () => {
+      // The chart saves a moment after a change; one made just before closing is saved here.
+      save(made.save());
+      widget.current = null;
+      push.current = null;
+      made.destroy();
+    };
+  }, [symbol, date, theme, volume, sides]);
+
+  useEffect(() => { push.current?.(); }, [candles, open, stock.lot]);
 
   const { support, resistance } = stock;
   const base = stock.futDay?.priceFrom ?? null;
   useEffect(() => {
-    const held = parts.current;
-    if (!held) return undefined;
-    // A level far outside the day's range would only be noise; the figures beside the chart have it.
+    const chart = widget.current?.chart;
+    if (!chart) return undefined;
     const list: Array<[string, number, string]> = [];
     if (support) list.push([`Put wall ${levelText(support.strike)}`, support.strike, '#0a8f5c']);
     if (resistance) list.push([`Call wall ${levelText(resistance.strike)}`, resistance.strike, '#d92d45']);
     if (base) list.push(['Prev close', base, '#808794']);
-    held.lines = list.map(([title, price, color]) => createPriceLine(held.price, { price, title, color, lineWidth: 1, lineStyle: 'dashed', axisLabelVisible: true }));
-    return () => { for (const line of held.lines) line.remove(); held.lines = []; };
-  }, [support?.strike, resistance?.strike, base, stock.symbol, theme, hasDelta]);
+    const lines = list.map(([title, price, color]) => createPriceLine(chart, { price, title, color, lineWidth: 1, lineStyle: 'dashed', axisLabelVisible: true }));
+    return () => { if (widget.current?.chart === chart) for (const line of lines) line.remove(); };
+  }, [support?.strike, resistance?.strike, base, symbol, date, theme, volume, sides]);
 
-  useEffect(() => {
-    const held = parts.current;
-    if (!held || !bars.length) return;
-    const first = bars[0].at;
+  const first = candles[0] ? open + Math.floor((candles[0].at - open) / (span * 60_000)) * span * 60_000 : null;
+  const marks = useMemo(() => {
+    if (first == null) return [];
     const width = span * 60_000;
+    return [...signals].reverse().map(signal => ({
+      // A moment is stamped at its minute's end.
+      time: chartTime(first + Math.floor((signal.at - 60_000 - first) / width) * width),
+      position: signal.tone === 'up' ? 'belowBar' as const : 'aboveBar' as const,
+      shape: signal.tone === 'up' ? 'arrowUp' as const : 'arrowDown' as const, text: MARK[signal.kind],
+    }));
+  }, [signals, span, first]);
+  useEffect(() => {
+    const made = widget.current;
+    if (!made) return undefined;
     // On a phone the words would lie over each other; the arrows stay, and Radar has the words.
     const narrow = (host.current?.clientWidth ?? 0) < 480;
-    held.markers.setMarkers([...signals].reverse().map(signal => ({
-      // A moment is stamped at its minute's end.
-      time: seconds(first + Math.floor((signal.at - 60_000 - first) / width) * width),
-      position: signal.tone === 'up' ? 'belowBar' as const : 'aboveBar' as const,
-      shape: signal.tone === 'up' ? 'arrowUp' as const : 'arrowDown' as const, text: narrow ? '' : MARK[signal.kind],
-    })));
-  }, [signals, span, bars.length, stock.symbol, theme, hasDelta]);
+    const list = narrow ? marks.map(mark => ({ ...mark, text: '' })) : marks;
+    let on = made.mainSeries();
+    let held: SeriesMarkersHandle | null = on && createSeriesMarkers(on, list);
+    // Another chart type may draw on a new series: the marks move to it.
+    const stop = made.on('change', () => {
+      const series = made.mainSeries();
+      if (series === on) return;
+      on = series;
+      held = series && createSeriesMarkers(series, list);
+    });
+    return () => { stop(); if (widget.current === made && made.mainSeries() === on) held?.remove(); };
+  }, [marks, symbol, date, theme, volume, sides]);
 
   return <div className="mf-detail__chart" ref={host} />;
 }

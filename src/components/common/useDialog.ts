@@ -42,8 +42,14 @@ const FOCUSABLE = [
   'textarea:not([disabled])', 'summary', '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+/** The chart (Chartist Lite) keeps its controls in an open shadow root, which no query from outside reaches. */
+const CHART_HOST = '[data-chartist-widget]';
+
 function dialogTabStops(node: HTMLElement): HTMLElement[] {
-  return Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(element => {
+  return Array.from(node.querySelectorAll<HTMLElement>(`${FOCUSABLE},${CHART_HOST}`)).flatMap(element => {
+    if (!element.matches(CHART_HOST)) return [element];
+    return Array.from(element.shadowRoot?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter(inner => inner.checkVisibility?.({ visibilityProperty: true }) ?? true);
+  }).filter(element => {
     if (element.closest('[hidden], [inert]') || (element.tabIndex < 0 && !(element.tagName === 'SUMMARY' && !element.hasAttribute('tabindex')))) return false;
     for (let ancestor = element.parentElement; ancestor && ancestor !== node; ancestor = ancestor.parentElement) {
       if (ancestor instanceof HTMLDetailsElement && !ancestor.open && ancestor.querySelector(':scope > summary') !== element) return false;
@@ -129,12 +135,24 @@ export function useDialog<T extends HTMLElement>(
     const first = node ? dialogTabStops(node)[0] : undefined;
     (initialFocus === 'container' ? node : first ?? node)?.focus();
 
+    const chartFocus = () => {
+      const active = document.activeElement;
+      return active?.matches(CHART_HOST) && ref.current?.contains(active) ? active.shadowRoot?.activeElement ?? null : null;
+    };
+    // Inside the chart Escape first closes its own menu or drops its tool; what it leaves unused closes the dialog.
+    const onChartEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event) || !chartFocus()) return;
+      event.preventDefault();
+      closeRef.current();
+    };
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isComposingKey(event)) return;
       // A portalled child selector/editor owns Escape and Tab while focused.
       const activeDialog = document.activeElement?.closest('[role="dialog"]');
       if (activeDialog && activeDialog !== ref.current) return;
+      const inChart = chartFocus();
       if (event.key === 'Escape') {
+        if (inChart) return;
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
@@ -157,7 +175,7 @@ export function useDialog<T extends HTMLElement>(
       }
       const head = items[0];
       const tail = items[items.length - 1];
-      const active = document.activeElement;
+      const active = inChart ?? document.activeElement;
       // Focus can sit on a parked element — arrow keys move it there without
       // making it a tab stop. Step to the nearest real stop in the direction of
       // travel, wrapping at the ends, so the trap holds from there too.
@@ -179,11 +197,13 @@ export function useDialog<T extends HTMLElement>(
     };
 
     document.addEventListener('keydown', onKey, true);
+    document.addEventListener('keydown', onChartEscape);
     const previousOverflow = document.body.style.overflow;
     if (lockScroll) document.body.style.overflow = 'hidden';
 
     return () => {
       document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('keydown', onChartEscape);
       if (lockScroll) document.body.style.overflow = previousOverflow;
       const active = document.activeElement;
       if (!active || active === document.body || ref.current?.contains(active)) {

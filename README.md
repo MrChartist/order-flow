@@ -76,7 +76,9 @@ December 2026:
 - **Live with Dhan.** Every future ticks over one WebSocket; the page updates twice a second.
 - **Any of 41 brokers** through [API Bridge](#any-of-41-brokers-through-api-bridge).
 - **Four views:** the board, a sortable **Screener**, **Options** (unusual activity across the market) and **Radar** (breadth through the day, and every surge, burst and broken level as it happens).
-- **A stock in full:** candles with VWAP, volume and open interest, the put and call walls, and the option ladder.
+- **A stock in full, on the whole of [Chartist Lite](https://github.com/MrChartist/Lite_Charts):** 16 chart types, 86 indicators, 53 drawing tools and price alerts, with VWAP, open interest, the put and call walls and the option ladder.
+- **The chart in its own tab:** the arrow beside the close button opens it as a full page (`?chart=RELIANCE`), to bookmark or put on a second screen.
+- **Order blocks:** the last opposite candle before price breaks structure, marked as a zone until price closes through it. On by default; its settings are behind the gear beside `OB`.
 - **Time machine**, search (`Ctrl K`), a watchlist, desktop alerts and CSV files.
 - **Quicker.** On screen in about a second, and only what changed is redrawn.
 - **Upstox** stays under its rate limits, and `npm run dev` works on Windows with Node in `Program Files`.
@@ -91,7 +93,7 @@ December 2026:
     </td>
     <td width="50%" valign="top">
       <h3>A stock in full</h3>
-      Click any tile for the short reading, then <b>Full chart</b>: candles with VWAP, volume, open interest and buys less sells, the put and call walls, max pain, PCR, the priced-in move and the option ladder.
+      Click any tile for the short reading, then <b>Full chart</b>: the Chartist Lite workspace (indicators, order blocks, drawing tools, alerts) with VWAP, volume, open interest and buys less sells, the put and call walls, max pain, PCR, the priced-in move and the option ladder.
     </td>
   </tr>
   <tr>

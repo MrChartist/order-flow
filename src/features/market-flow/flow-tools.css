@@ -111,13 +111,19 @@
 .mf-detail__price b { font-size: 19px; }
 .mf-detail__price small { color: var(--text-muted); }
 .mf-detail__tools { display: inline-flex; align-items: center; gap: 2px; }
-.mf-detail__main { position: relative; min-width: 0; min-height: 0; padding: 8px 4px 4px 12px; }
+.mf-detail__main { position: relative; min-width: 0; min-height: 0; }
 .mf-detail__chart { position: relative; width: 100%; height: 100%; min-height: 0; }
 .mf-detail__side { min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--tool-line); }
 .mf-detail__side section { padding: 14px 16px; border-bottom: 1px solid var(--tool-line); }
 .mf-detail__side section:last-child { border-bottom: 0; }
 .mf-detail__side h3 { margin-bottom: 9px; font-size: 13px; font-weight: 700; color: var(--text); }
 .mf-detail__side h3 small { margin-left: 4px; font-size: 12px; font-weight: 500; color: var(--text-muted); }
+.mf-detail__lost { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; }
+.ui-flow a.mf-popup__tool, .ui-flow a.mf-btn { text-decoration: none; }
+/* The chart as its own page: the detail is the window. */
+.ui-flow.mf-chartpage[data-fit='true'] { height: 100dvh; padding: 8px; }
+.mf-chartpage > .mf-detail { flex: 1 1 auto; width: 100%; height: auto; min-height: 0; box-shadow: none; }
+.mf-chartpage .mf-detail__tools { gap: 6px; }
 .mf-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
 .mf-facts dt { font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
 .mf-facts dd { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); overflow-wrap: anywhere; }
@@ -153,7 +159,7 @@
   .mf-time__note, .mf-time__end { display: none; }
   .mf-veil:not(.is-top) { padding: 0; }
   .mf-detail { display: block; width: 100%; height: 100%; overflow-y: auto; border: 0; border-radius: 0; }
-  .mf-detail__main { height: 420px; }
+  .mf-detail__main { height: min(560px, 82vh); }
   .mf-detail__side { overflow: visible; border-left: 0; border-top: 1px solid var(--tool-line); }
   .mf-panel__bar { padding-inline: 12px; overflow-x: auto; flex-wrap: nowrap; }
   .mf-panel__bar > * { flex: none; white-space: nowrap; }
