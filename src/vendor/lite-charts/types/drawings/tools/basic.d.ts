@@ -1,0 +1,20 @@
+import { type Pt } from '../geometry.js';
+import type { Proj, ToolDefinition } from '../contract.js';
+export declare const trend: ToolDefinition;
+export declare const ray: ToolDefinition;
+export declare const extended: ToolDefinition;
+export declare const arrow: ToolDefinition;
+export declare const horizontalLine: ToolDefinition;
+export declare const horizontalRay: ToolDefinition;
+export declare const vertical: ToolDefinition;
+export declare const rectangle: ToolDefinition;
+export declare const channel: ToolDefinition;
+export declare const fib: ToolDefinition;
+export declare const measure: ToolDefinition;
+export declare const long: ToolDefinition;
+export declare const short: ToolDefinition;
+export declare const text: ToolDefinition;
+export declare function hitPath(pts: readonly Proj[], p: Pt, tol: number): boolean;
+export declare const brush: ToolDefinition;
+/** Today's fifteen, in the order the catalogue has always listed them. */
+export declare const BASIC_TOOLS: readonly ToolDefinition[];

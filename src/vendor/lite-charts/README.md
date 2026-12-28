@@ -1,13 +1,11 @@
 # Chartist Lite (Lite Charts)
 
-The built files of [MrChartist/Lite_Charts](https://github.com/MrChartist/Lite_Charts) 0.1.0 at commit `19791a1`, under the Apache License 2.0 (`LICENSE`, `NOTICE`). The package is not on npm, so it is held here.
+The built files of [MrChartist/Lite_Charts](https://github.com/MrChartist/Lite_Charts), under the Apache License 2.0 (`LICENSE`, `NOTICE`). `VERSION` names the version and commit. The package is not on npm, so it is held here.
 
-`index.js` is `dist/index.js` with its chunks joined into one file; the `.d.ts` files are copied from `dist/types`. Nothing else is changed. The page loads it only when a chart is opened.
+The page uses its ready-made chart (`widget`), its indicator catalogue (`indicators`), its drawing tools (`drawings`) and its alerts and tooltips (`extras`). They load when a chart is opened, the last two when first used.
 
-To update: build Lite Charts (`npm run build` in its repository), then
+Nothing here is edited by hand. To update, build Lite Charts (`npm ci && npm run build` in its folder, beside this one), then:
 
 ```bash
-npx esbuild ../Lite_Charts/dist/index.js --bundle --format=esm --target=es2022 --outfile=src/vendor/lite-charts/index.js
+npm run vendor:charts
 ```
-
-and copy the type files again.

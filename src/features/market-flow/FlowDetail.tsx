@@ -1,13 +1,12 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { CapsuleSegmented } from '@/components/common/CapsuleSegmented';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SymbolMark } from '@/components/common/SymbolMark';
 import { useDialog } from '@/components/common/useDialog';
 import { expiryDisplay } from '@/components/common/expiryDisplay';
-import { CaretLeftIcon, CaretRightIcon, CheckIcon, MinusIcon, XIcon } from '@/assets/svg/icons';
+import { ArrowSquareOutIcon, CaretLeftIcon, CaretRightIcon, CheckIcon, MinusIcon, XIcon } from '@/assets/svg/icons';
 import { marketSessionBounds } from '@/lib/marketSession';
 import { useRememberedChoice } from '@/lib/remembered';
 import { fmtPrice } from '@/utils/formatters';
-import { barsOf } from './detailModel';
+import { chartLink } from './chartLink';
 import { useFullSeries } from './feed';
 import { buildUpText, ChangeText, DotMeter, signedText } from './FlowParts';
 import { clockOf, compactUnits, levelText, type FlowStock, type MarketFlow } from './marketFlowModel';
@@ -17,8 +16,8 @@ import type { FlowSignal } from './signals';
 import { StarButton } from './StarButton';
 
 const Chart = lazy(() => import('./FlowDetailChart'));
-const SPANS = [1, 3, 5, 15] as const;
-const SPAN_OPTIONS = SPANS.map(span => ({ value: String(span), label: `${span}m` }));
+/** Minutes a candle, offered in the chart's own toolbar. */
+const SPANS = [1, 3, 5, 15, 30] as const;
 
 function useTheme(): 'light' | 'dark' {
   const read = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
@@ -39,55 +38,73 @@ interface FlowDetailProps {
   onClose: () => void;
 }
 
-/** One name in full: its future through the session, the order book's lean, what its options say and the day's moments. */
+/** One name in full, over the board; the same as a page of its own is FlowChartPage. */
 export function FlowDetail({ flow, symbol, signals, onOpen, onClose }: FlowDetailProps) {
   const ref = useDialog<HTMLDivElement>(true, onClose, { initialFocus: 'container' });
-  const theme = useTheme();
-  const [span, setSpan] = useRememberedChoice<number>('orderFlow:chartMinutes:v1', SPANS, 3);
-  const stock = useMemo(() => flow.stocks.find(item => item.symbol === symbol) ?? null, [flow.stocks, symbol]);
-  const list = stock?.side === 'bullish' ? flow.bullish : stock?.side === 'bearish' ? flow.bearish : flow.rangebound;
-  const at = list.findIndex(item => item.symbol === symbol);
-  const step = (by: number) => { const next = list[at + by]; if (next) onOpen(next.symbol); };
-  const mine = useMemo(() => signals.filter(signal => signal.symbol === symbol), [signals, symbol]);
-  const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.target instanceof HTMLElement && event.target.closest('input, select, [role="radiogroup"], .mf-detail__chart')) return;
-    if (event.key === 'ArrowLeft') step(-1);
-    if (event.key === 'ArrowRight') step(1);
-  };
+  const tools = (
+    <>
+      <a className="mf-popup__tool" href={chartLink(symbol)} target="_blank" rel="noreferrer" aria-label="Open the chart in its own tab" title="Open the chart in its own tab"><ArrowSquareOutIcon size={16} aria-hidden="true" /></a>
+      <button type="button" className="mf-popup__tool" aria-label="Close" onClick={onClose}><XIcon size={16} /></button>
+    </>
+  );
   return (
     <div className="mf-veil" onPointerDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="mf-detail" ref={ref} role="dialog" aria-modal="true" aria-label={`${symbol} in full`} tabIndex={-1} onKeyDown={onKeyDown}>
-        {!stock ? <p className="mf-panel__none">{symbol} is not on this board. <button type="button" className="mf-btn" onClick={onClose}>Close</button></p> : (
-          <>
-            <header className="mf-detail__head">
-              <SymbolMark symbol={stock.symbol} kind={stock.kind} size={34} showTitle={false} className="mf-logo" />
-              <span className="mf-detail__id"><h2>{stock.symbol}</h2><span>{stock.name}{stock.kind === 'stock' ? ` · ${stock.sectorLabel}` : ' · Index'} · lot {stock.lot}</span></span>
-              <StarButton symbol={stock.symbol} size={18} />
-              <span className="mf-detail__price"><b>₹{fmtPrice(priceOf(stock))}</b><ChangeText value={stock.changePct} /><small>{signedText(stock.fut?.priceChange)}</small></span>
-              <CapsuleSegmented options={SPAN_OPTIONS} value={String(span)} onChange={value => setSpan(Number(value))} ariaLabel="Minutes a candle" groupId="flow-detail-span" size="page" />
-              <span className="mf-detail__tools">
-                <button type="button" className="mf-popup__tool" aria-label="Previous name" disabled={at <= 0} onClick={() => step(-1)}><CaretLeftIcon size={16} /></button>
-                <span className="mf-popup__count">{at + 1}/{list.length}</span>
-                <button type="button" className="mf-popup__tool" aria-label="Next name" disabled={at < 0 || at >= list.length - 1} onClick={() => step(1)}><CaretRightIcon size={16} /></button>
-                <button type="button" className="mf-popup__tool" aria-label="Close" onClick={onClose}><XIcon size={16} /></button>
-              </span>
-            </header>
-            <ChartArea key={stock.symbol} stock={stock} date={flow.date} span={span} theme={theme} signals={mine} />
-            <aside className="mf-detail__side"><Reading stock={stock} flow={flow} signals={mine} /></aside>
-          </>
-        )}
+      <div className="mf-detail" ref={ref} role="dialog" aria-modal="true" aria-label={`${symbol} in full`} tabIndex={-1}>
+        <FlowDetailBody flow={flow} symbol={symbol} signals={signals} onOpen={onOpen} tools={tools} />
       </div>
     </div>
   );
 }
 
-function ChartArea({ stock, date, span, theme, signals }: { stock: FlowStock; date: string; span: number; theme: 'light' | 'dark'; signals: readonly FlowSignal[] }) {
+/** Its future through the session, the order book's lean, what its options say and the day's moments. Left and right step through its list. */
+export function FlowDetailBody({ flow, symbol, signals, onOpen, tools }: Omit<FlowDetailProps, 'onClose'> & { tools: ReactNode }) {
+  const theme = useTheme();
+  const [span, setSpan] = useRememberedChoice<number>('orderFlow:chartMinutes:v1', SPANS, 3);
+  const stock = useMemo(() => flow.stocks.find(item => item.symbol === symbol) ?? null, [flow.stocks, symbol]);
+  const list = stock?.side === 'bullish' ? flow.bullish : stock?.side === 'bearish' ? flow.bearish : flow.rangebound;
+  const at = list.findIndex(item => item.symbol === symbol);
+  const mine = useMemo(() => signals.filter(signal => signal.symbol === symbol), [signals, symbol]);
+  const step = (by: number) => { const next = list[at + by]; if (at >= 0 && next) onOpen(next.symbol); };
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const by = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+      if (!by || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.target instanceof HTMLElement && event.target.closest('input, select, [role="radiogroup"], .mf-detail__chart, .mf-search')) return;
+      stepRef.current(by);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  if (!stock) return <div className="mf-detail__lost"><p className="mf-panel__none">{symbol} is not on this board.</p><span className="mf-detail__tools">{tools}</span></div>;
+  return (
+    <>
+      <header className="mf-detail__head">
+        <SymbolMark symbol={stock.symbol} kind={stock.kind} size={34} showTitle={false} className="mf-logo" />
+        <span className="mf-detail__id"><h2>{stock.symbol}</h2><span>{stock.name}{stock.kind === 'stock' ? ` · ${stock.sectorLabel}` : ' · Index'} · lot {stock.lot}</span></span>
+        <StarButton symbol={stock.symbol} size={18} />
+        <span className="mf-detail__price"><b>₹{fmtPrice(priceOf(stock))}</b><ChangeText value={stock.changePct} /><small>{signedText(stock.fut?.priceChange)}</small></span>
+        <span className="mf-detail__tools">
+          <button type="button" className="mf-popup__tool" aria-label="Previous name" disabled={at <= 0} onClick={() => step(-1)}><CaretLeftIcon size={16} /></button>
+          <span className="mf-popup__count">{at + 1}/{list.length}</span>
+          <button type="button" className="mf-popup__tool" aria-label="Next name" disabled={at < 0 || at >= list.length - 1} onClick={() => step(1)}><CaretRightIcon size={16} /></button>
+          {tools}
+        </span>
+      </header>
+      <ChartArea key={stock.symbol} stock={stock} date={flow.date} span={span} onSpan={setSpan} theme={theme} signals={mine} />
+      <aside className="mf-detail__side"><Reading stock={stock} flow={flow} signals={mine} /></aside>
+    </>
+  );
+}
+
+function ChartArea({ stock, date, span, onSpan, theme, signals }: { stock: FlowStock; date: string; span: number; onSpan: (span: number) => void; theme: 'light' | 'dark'; signals: readonly FlowSignal[] }) {
   const full = useFullSeries(stock.symbol, date, stock.candles);
-  const bars = useMemo(() => barsOf(full, span, marketSessionBounds(Date.parse(`${date}T12:00:00+05:30`)).open), [full, span, date]);
-  if (bars.length < 2) return <div className="mf-detail__main"><p className="mf-panel__none">{stock.futures === 'unavailable' ? 'No future is listed for this name.' : stock.futures === 'failed' ? 'The future could not be loaded.' : 'The future is still loading.'}</p></div>;
+  const open = useMemo(() => marketSessionBounds(Date.parse(`${date}T12:00:00+05:30`)).open, [date]);
+  if (full.length < 2) return <div className="mf-detail__main"><p className="mf-panel__none">{stock.futures === 'unavailable' ? 'No future is listed for this name.' : stock.futures === 'failed' ? 'The future could not be loaded.' : 'The future is still loading.'}</p></div>;
   return (
     <div className="mf-detail__main">
-      <Suspense fallback={<div className="mf-skel" aria-hidden="true" />}><Chart stock={stock} bars={bars} span={span} theme={theme} signals={signals} /></Suspense>
+      <Suspense fallback={<div className="mf-skel" aria-hidden="true" />}><Chart spans={SPANS} stock={stock} date={date} open={open} candles={full} span={span} onSpan={onSpan} theme={theme} signals={signals} /></Suspense>
     </div>
   );
 }

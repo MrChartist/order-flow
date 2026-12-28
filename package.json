@@ -44,7 +44,8 @@
     "lint": "eslint src",
     "check:provider": "node server/checkProvider.mjs",
     "record": "node scripts/record-session.mjs",
-    "fetch:nse": "node scripts/fetch-nse-archive.mjs"
+    "fetch:nse": "node scripts/fetch-nse-archive.mjs",
+    "vendor:charts": "node scripts/vendor-lite-charts.mjs"
   },
   "engines": {
     "node": ">=22.18"

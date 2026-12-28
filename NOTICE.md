@@ -10,7 +10,7 @@ The PolyForm Noncommercial licence in `LICENSE` covers Order Flow's own code (fr
 | Chartist Sans, Chartist Sans Flex, Chartist Serif fonts | `src/assets/fonts/` | SIL Open Font License 1.1. Renamed and subset copies of Plus Jakarta Sans (Copyright 2020 The Plus Jakarta Sans Project Authors), Google Sans Flex (Copyright 2015 The Google Sans Flex Authors) and Instrument Serif (Copyright 2022 The Instrument Serif Project Authors), modified by Mr. Chartist. Each original OFL text ships beside the fonts. |
 | Inter symbols | `src/assets/fonts/inter-symbols-var.woff2` | SIL Open Font License 1.1 (Copyright 2016 The Inter Project Authors) |
 | Phosphor Icons | `@phosphor-icons/react` | MIT |
-| Chartist Lite (Lite Charts) | `src/vendor/lite-charts/` | Apache License 2.0. Its LICENSE and NOTICE ship beside it; the README there names the version. |
+| Chartist Lite (Lite Charts) | `src/vendor/lite-charts/` | Apache License 2.0. Its LICENSE and NOTICE ship beside it; `VERSION` there names the version. |
 | React, Vite and other npm dependencies | `node_modules` | Their own licences, listed in each package |
 
 Demo-market prices are simulated. Exchange and index names (NSE, BSE, NIFTY, SENSEX and others) are trademarks of their owners.
