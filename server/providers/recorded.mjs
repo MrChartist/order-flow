@@ -43,6 +43,8 @@ export function createRecordedProvider(universe, options = {}) {
   } = options;
   const dir = path.resolve(ROOT, process.env[dirEnv] || defaultDir);
   let day = null;
+  /** The session before, read when someone asks for its levels. */
+  let earlier = null;
   /** symbol → { ratio, near } for scaling the snapshot's spot to each minute. */
   const scale = new Map();
 
@@ -113,9 +115,15 @@ export function createRecordedProvider(universe, options = {}) {
 
     /** The near future's whole session, so trades can be modelled between its closes (server/flow/model.mjs). */
     async tapePath(u, session) {
-      const near = session === day.date ? day.futures[u.symbol]?.[0] : null;
-      if (!near?.candles?.length) return null;
-      const open = openOf(day.date);
+      if (session !== day.date && earlier?.date !== session) {
+        const file = path.join(dir, `${session}.json.gz`);
+        earlier = fs.existsSync(file) ? JSON.parse(gunzipSync(fs.readFileSync(file)).toString('utf8')) : { date: session, futures: {} };
+      }
+      const from = session === day.date ? day : earlier;
+      const near = from.futures[u.symbol]?.[0];
+      // Another month's prices would stand a little off this one's.
+      if (!near?.candles?.length || (from !== day && near.date !== day.futures[u.symbol]?.[0]?.date)) return null;
+      const open = openOf(from.date);
       return { prevOi: near.prevOi, candles: near.candles.filter(candle => candle.at >= open && candle.at < open + SESSION_MINUTES * MINUTE) };
     },
   };

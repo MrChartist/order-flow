@@ -82,6 +82,8 @@
  * @property {(u: Underlying) => void} [focus]    Called every moment a page has the name's tape open: a chance to ask for a deeper book.
  * @property {(u: Underlying, session: string) => Promise<{ prevOi: number|null, candles: FuturesCandle[] }|null>} [tapePath]
  *           For a replay only: the near future's whole session, minutes still to come included, so trades can be modelled between its closes.
+ * @property {(u: Underlying, session: string) => Promise<{ band: number, minutes: unknown[][] }|null>} [tapeBefore]
+ *           For a source that keeps the trades it saw: an earlier session's tape, as the sink's save() gave it. Yesterday's levels are read from it.
  * @property {() => Promise<void>} [beforeBuild]  Called before each minute's build: read quotes in batches here, answer optionChain from them.
  */
 export {};

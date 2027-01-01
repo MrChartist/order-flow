@@ -1,9 +1,12 @@
 import { MINUTE_MS, type TapeMinute } from '@/lib/orderFlow';
 import { buildBars, stackedZones, type FlowBar, type StackedZone } from './bars';
 import { compact, deltaShare, pct, priceText } from './deskText';
-import { deskEvents, type DeskEvent } from './events';
+import { bookEvents, deskEvents, newestFirst, type DeskEvent } from './events';
+import { developingValue, untouchedPocs, type NakedPoc, type ValuePoint } from './levels';
+import { bookBalance, findRefills, findWalls, type BalancePoint, type Refill, type Wall } from './liquidity';
 import { rowsFor, volumeProfile, vwapBands, type VolumeProfile, type VwapPoint } from './profile';
 import type { TapeView } from './tapeStore';
+import { findSweeps } from './trades';
 
 /** What the whole desk reads from a tape, whatever the chart shows: worked out once for all its parts. */
 export interface DeskRead {
@@ -19,6 +22,22 @@ export interface DeskRead {
   range: { high: number; low: number } | null;
   oiAt: ReadonlyMap<number, number>;
   estimated: boolean;
+  slow: SlowRead;
+}
+
+/** The day's largest sweeps are told of: more of them would hide the chart. */
+const SWEEPS_TOLD = 12;
+
+/** What changes only as minutes close or the book's history grows: too much work for every trade. */
+export interface SlowRead { walls: Wall[]; refills: Refill[]; balance: BalancePoint[]; developing: ValuePoint[]; naked: NakedPoc[] }
+export const NO_SLOW: SlowRead = { walls: [], refills: [], balance: [], developing: [], naked: [] };
+export function readBook(view: TapeView): Pick<SlowRead, 'walls' | 'balance'> {
+  return { walls: findWalls(view.depth, view.band), balance: bookBalance(view.depth, view.band) };
+}
+export function readMinutes(view: TapeView, open: number): Pick<SlowRead, 'refills' | 'developing' | 'naked'> {
+  const { minutes, band, depth, now } = view;
+  const merge = sessionMerge(rangeOf(minutes), band);
+  return { refills: findRefills(minutes, depth, band), developing: developingValue(minutes, band, merge), naked: untouchedPocs(minutes, open, band, merge, now) };
 }
 
 /**
@@ -41,17 +60,19 @@ export function rangeOf(minutes: readonly TapeMinute[], from = -Infinity, to = I
   return high >= low ? { high, low } : null;
 }
 
-export function readDesk(view: TapeView, open: number, ratio: number, oiAt: ReadonlyMap<number, number>): DeskRead {
+export function readDesk(view: TapeView, open: number, ratio: number, oiAt: ReadonlyMap<number, number>, slow: SlowRead = NO_SLOW): DeskRead {
   const { minutes, band, lot, now } = view;
   const range = rangeOf(minutes);
   // Some fifty rows over the session's range: fine enough for a shape, coarse enough for every row to mean something.
   const merge = range ? rowsFor(range.high - range.low, band, 60) : 1;
   const bars = buildBars(minutes, { span: EVENT_SPAN, open, merge, ratio, now, oiAt });
   const zones = stackedZones(bars, band * merge);
+  const lots = (units: number) => compact(units / lot);
+  const text = (value: number) => priceText(value);
   return {
     price: minutes.at(-1)?.close ?? 0, first: minutes[0]?.open ?? 0, buy: minutes.reduce((sum, minute) => sum + minute.buy, 0), sell: minutes.reduce((sum, minute) => sum + minute.sell, 0),
     profile: volumeProfile(minutes, band, sessionMerge(range, band)), vwap: vwapBands(minutes, band), bars, zones, range, oiAt,
-    events: deskEvents(bars, zones, units => compact(units / lot), value => priceText(value)),
+    events: newestFirst([...deskEvents(bars, zones, lots, text), ...bookEvents(view.trades ? findSweeps(view.trades, band, SWEEPS_TOLD) : [], slow.refills, slow.walls, lots, text)]), slow,
     estimated: minutes.some(minute => minute.est),
   };
 }

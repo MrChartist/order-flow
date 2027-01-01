@@ -10,6 +10,9 @@
  *   GET /api/flow?until=<ms>         every underlying's buys and sells, in totals
  *   GET /api/flow/<SYMBOL>           its tape: volume by price each minute, the book and its history, the largest trades
  *   GET /api/flow/<SYMBOL>/stream    the same, then each trade and the book as they change
+ *   GET /api/flow/<SYMBOL>/trades    every trade of the session one by one, packed
+ *   GET /api/flow/<SYMBOL>/before    where the session before this one traded
+ *   GET /api/flow/scan?until=<ms>    order-flow moments across every name, newest first
  *   GET /*                           the built page from dist/ (npm run build)
  *
  * Where the numbers come from is a provider (server/providers): the built-in
@@ -458,21 +461,27 @@ async function handle(req, res) {
     }
   }
 
-  if (p === '/api/flow') {
+  if (p === '/api/flow' || p === '/api/flow/scan') {
     if (!state.ready) return send(res, 503, { error: state.lastError?.message ?? 'The data provider is still starting.' }, 'application/json', { 'Retry-After': '2' });
     // A source read over the network is swept for the board; asking here counts as looking.
     boardAskedAt = Date.now();
     if (desk.style !== 'modelled') void sweepFutures();
     const asked = Number(url.searchParams.get('until'));
-    return sendPayload(req, res, new Payload(JSON.stringify(await desk.totals(currentSession(), Number.isSafeInteger(asked) && asked > 0 ? asked : Infinity))));
+    const until = Number.isSafeInteger(asked) && asked > 0 ? asked : Infinity;
+    return sendPayload(req, res, new Payload(JSON.stringify(await (p === '/api/flow' ? desk.totals(currentSession(), until) : desk.scan(currentSession(), until)))));
   }
-  const flow = p.match(/^\/api\/flow\/([A-Za-z0-9&._-]{1,40})(\/stream)?$/);
+  const flow = p.match(/^\/api\/flow\/([A-Za-z0-9&._-]{1,40})(?:\/(stream|trades|before))?$/);
   if (flow) {
     const u = bySymbol.get(flow[1].toUpperCase());
     if (!u) return send(res, 404, { error: 'Unknown underlying.' });
     if (!state.ready) return send(res, 503, { error: state.lastError?.message ?? 'The data provider is still starting.' }, 'application/json', { 'Retry-After': '2' });
     boardAskedAt = Date.now();
-    if (flow[2] && req.method === 'GET') return (await openTape(req, res, u)) ? undefined : send(res, 503, { error: 'Too many pages are open.' });
+    if (flow[2] === 'trades') return sendPayload(req, res, new Payload(JSON.stringify(await desk.trades(u, currentSession()))));
+    if (flow[2] === 'before') {
+      const before = await desk.before(u, currentSession());
+      return before ? sendPayload(req, res, new Payload(JSON.stringify(before))) : send(res, 503, { error: 'The session before could not be read.' }, 'application/json', { 'Retry-After': '60' });
+    }
+    if (flow[2] === 'stream' && req.method === 'GET') return (await openTape(req, res, u)) ? undefined : send(res, 503, { error: 'Too many pages are open.' });
     return sendPayload(req, res, new Payload(JSON.stringify(await desk.snapshot(u, currentSession()))));
   }
 

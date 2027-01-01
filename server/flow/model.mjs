@@ -95,7 +95,33 @@ export class TapeModel {
       out.push([candle.at + Math.min(MINUTE_MS - 1, Math.round(((n - 1 + random() * 0.9) / count) * MINUTE_MS)), Math.round(price * 100) / 100, lots * this.lot, random() < buyers ? 1 : -1]);
       last = price;
     }
+    this.sweep(out, i);
     return out;
+  }
+
+  /**
+   * In one minute of some twenty-five somebody takes every offer in a row: the
+   * minute's straightest run of trades then comes within a second, all from one
+   * side. Its prices are those it had, so the minute's range stays as it was.
+   */
+  sweep(out, i) {
+    const random = randomFrom(stir(this.seed, i, 7919));
+    if (random() > 0.04) return;
+    const long = 5 + Math.floor(random() * 4);
+    let from = -1;
+    let most = this.band * 3;
+    for (let n = 0; n + long < out.length; n++) { const run = Math.abs(out[n + long - 1][1] - out[n][1]); if (run >= most) { most = run; from = n; } }
+    if (from < 0) return;
+    const [start, first] = out[from];
+    const last = out[from + long - 1][1];
+    for (let k = 0; k < long; k++) {
+      const print = out[from + k];
+      print[0] = Math.min(start + k * (40 + Math.floor(random() * 90)), out[from + long]?.[0] ?? Infinity);
+      if (k) print[0] = Math.max(print[0], out[from + k - 1][0]);
+      print[1] = Math.round(Math.round((first + (last - first) * (k / (long - 1))) / this.tick) * this.tick * 100) / 100;
+      print[2] = Math.round(print[2] / this.lot * (1.6 + random() * 1.8)) * this.lot;
+      print[3] = last > first ? 1 : -1;
+    }
   }
 
   /** Lots waiting at a row, at a time: steady for minutes, with a little restlessness on top. */
@@ -144,6 +170,15 @@ export class ModelRun {
     }
     this.settled = Math.max(0, slots.length - 1);
     return columns;
+  }
+
+  /** Every trade so far, made again: the model gives the same ones each time. */
+  * trades() {
+    const ahead = this.queue.length;
+    for (let i = 0; i < this.next; i++) {
+      const prints = this.model.prints(i);
+      yield* i === this.next - 1 && ahead ? prints.slice(0, -ahead) : prints;
+    }
   }
 
   advance(now) {

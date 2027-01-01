@@ -30,7 +30,7 @@ export function marketDots(stocks: readonly FlowStock[], totals: ReadonlyMap<str
 const PAD = { left: 46, right: 14, top: 34, bottom: 34 };
 
 /** Every name at once: who moved, and whether the trades agree. */
-export function MarketPane({ stocks, totals, symbol, pending, modelled, onPick }: { stocks: readonly FlowStock[]; totals: ReadonlyMap<string, FlowTotal>; symbol: string; pending: number; modelled: boolean; onPick: (symbol: string) => void }) {
+export function MarketMap({ stocks, totals, symbol, pending, modelled, onPick }: { stocks: readonly FlowStock[]; totals: ReadonlyMap<string, FlowTotal>; symbol: string; pending: number; modelled: boolean; onPick: (symbol: string) => void }) {
   const [hostRef, box] = useBox<HTMLDivElement>();
   const [window, setWindow] = useState<MarketWindow>('day');
   const [over, setOver] = useState<string | null>(null);

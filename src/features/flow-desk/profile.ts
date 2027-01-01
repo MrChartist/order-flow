@@ -1,4 +1,4 @@
-import { MINUTE_MS, type TapeMinute } from '@/lib/orderFlow';
+import { MINUTE_MS, type TapeMinute } from '../../lib/orderFlow.ts';
 
 /**
  * Where the session traded: volume by price with its value area, the average

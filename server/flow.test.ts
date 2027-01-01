@@ -1,9 +1,15 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bandFor, estimateMinutes, fillMinutes, foldPrint, keepBig, packMinute, unpackMinute, type Print, type TapeMinute } from '../src/lib/orderFlow.ts';
+import { bandFor, estimateMinutes, fillMinutes, foldPrint, keepBig, packMinute, unpackMinute, unpackTrades, type Print, type ScanEvent, type TapeMinute } from '../src/lib/orderFlow.ts';
 // @ts-expect-error The server is plain JavaScript.
 import { FlowDesk } from './flow/desk.mjs';
 // @ts-expect-error The server is plain JavaScript.
 import { TapeModel } from './flow/model.mjs';
+// @ts-expect-error The server is plain JavaScript.
+import { createDhanProvider } from './providers/dhan.mjs';
 // @ts-expect-error The server is plain JavaScript.
 import { createDepthFeed, parseDepth, parsePackets } from './providers/dhanFeed.mjs';
 
@@ -12,7 +18,7 @@ const OPEN = Date.parse('2026-12-23T09:15:00+05:30');
 const SESSION = '2026-12-23';
 const ACME = { symbol: 'ACME', name: 'Acme', kind: 'stock', exch: 'NSE', lot: 100 };
 /** A session's closes: a slow wave, as a replay would hold it. */
-const path = Array.from({ length: 375 }, (_, i) => ({ at: OPEN + i * MIN, close: Math.round((1000 + 8 * Math.sin(i / 40) + (i % 3) * 0.4) * 100) / 100 }));
+const closesOf = Array.from({ length: 375 }, (_, i) => ({ at: OPEN + i * MIN, close: Math.round((1000 + 8 * Math.sin(i / 40) + (i % 3) * 0.4) * 100) / 100 }));
 const total = (minutes: TapeMinute[]) => minutes.reduce((sum, m) => sum + m.buy + m.sell, 0);
 const cells = (minute: TapeMinute) => minute.cells.reduce((sum, units) => sum + units, 0);
 
@@ -81,17 +87,30 @@ describe('candles without trades', () => {
 });
 
 describe('the modelled tape', () => {
-  const model = () => new TapeModel({ underlying: ACME, session: SESSION, candles: path, prevOi: 800_000, band: 0.1 });
+  const model = () => new TapeModel({ underlying: ACME, session: SESSION, candles: closesOf, prevOi: 800_000, band: 0.1 });
   it('is the same every time, lands on every close and trades whole lots in time order', () => {
     const [a, b] = [model(), model()];
     for (const i of [0, 7, 200, 374]) {
       const prints: Print[] = a.prints(i);
       expect(prints).toEqual(b.prints(i));
-      expect(prints.at(-1)![1]).toBe(path[i].close);
-      expect(prints.every(print => print[2] % 100 === 0 && print[0] >= path[i].at && print[0] < path[i].at + MIN)).toBe(true);
+      expect(prints.at(-1)![1]).toBe(closesOf[i].close);
+      expect(prints.every(print => print[2] % 100 === 0 && print[0] >= closesOf[i].at && print[0] < closesOf[i].at + MIN)).toBe(true);
       expect(prints.map(print => print[0])).toEqual(prints.map(print => print[0]).sort((x, y) => x - y));
     }
   });
+  it('now and then takes a run of prices at once, inside the range the minute had', () => {
+    const tape = model();
+    let swept = 0;
+    for (let i = 0; i < 375; i++) {
+      const prints: Print[] = tape.prints(i);
+      const fast = prints.some((_, n) => { const run = prints.slice(n, n + 5); return run.length === 5 && run[4][0] - run[0][0] < 700 && Math.abs(run[4][1] - run[0][1]) >= 0.3 && run.every(print => print[3] === run[0][3]); });
+      if (fast) swept++;
+      expect(prints.map(print => print[0])).toEqual(prints.map(print => print[0]).sort((x, y) => x - y));
+    }
+    expect(swept).toBeGreaterThan(3);
+    expect(swept).toBeLessThan(40);
+  });
+
   it('never crosses its own book', () => {
     const book = model().book(OPEN + 90_000, 1000.07);
     expect(book.bids[0][0]).toBeLessThanOrEqual(1000.07);
@@ -101,7 +120,7 @@ describe('the modelled tape', () => {
 });
 
 describe('the desk', () => {
-  const replay = (clock: { at: number }) => new FlowDesk({ universe: [ACME, { ...ACME, symbol: 'NONE' }], now: () => clock.at, provider: { tapePath: async (u: typeof ACME) => (u.symbol === 'ACME' ? { prevOi: 800_000, candles: path } : null) } });
+  const replay = (clock: { at: number }) => new FlowDesk({ universe: [ACME, { ...ACME, symbol: 'NONE' }], now: () => clock.at, provider: { tapePath: async (u: typeof ACME) => (u.symbol === 'ACME' ? { prevOi: 800_000, candles: closesOf } : null) } });
 
   it('follows a replay: nothing from ahead of the clock, and only what is new on each update', async () => {
     const clock = { at: OPEN + 10 * MIN + 20_000 };
@@ -134,11 +153,13 @@ describe('the desk', () => {
     const now = await desk.totals(SESSION);
     expect(now.pending).toBe(0);
     expect(now.totals.map((row: { s: string }) => row.s)).toEqual(['ACME']);
-    const { day, hour, quarter, run } = now.totals[0];
+    const { day, hour, quarter, run, vol } = now.totals[0];
     expect(day[0] + day[1]).toBeCloseTo(total(desk.minutesOf('ACME')), 0);
     expect(hour[0]).toBeLessThan(day[0]);
     expect(quarter[0]).toBeLessThan(hour[0]);
     expect(run.at(-1)).toBe(Math.round((day[0] - day[1]) / 100));
+    expect(vol).toHaveLength(run.length);
+    expect(vol.at(-1)).toBe(Math.round((day[0] + day[1]) / 100));
     const then = (await desk.totals(SESSION, OPEN + 30 * MIN)).totals[0];
     expect(then.day[0] + then.day[1]).toBeCloseTo(total(desk.minutesOf('ACME').slice(0, 30)), 0);
   });
@@ -159,10 +180,77 @@ describe('the desk', () => {
     expect((await again.desk.snapshot(ACME, SESSION)).minutes).toEqual([first.minutes[2]]);
   });
 
+  it('gives every trade so far, the same ones its minutes were made of', async () => {
+    const clock = { at: OPEN + 90 * MIN + 20_000 };
+    const desk = replay(clock);
+    const file = await desk.trades(ACME, SESSION);
+    const trades = unpackTrades(JSON.parse(JSON.stringify(file)));
+    expect(trades).toHaveLength(file.seq);
+    expect(trades.at(-1)![0]).toBeLessThanOrEqual(clock.at);
+    expect(trades.reduce((sum, print) => sum + print[2], 0)).toBe(total(desk.minutesOf('ACME')));
+    let sink!: { session(date: string): void; print(...args: unknown[]): void };
+    const live = new FlowDesk({ universe: [ACME], now: () => OPEN + 3 * MIN, provider: { tape: (to: typeof sink) => { sink = to; } } });
+    sink.session(SESSION);
+    for (let i = 0; i < 1200; i++) sink.print('ACME', OPEN + i * 100, 1000 + (i % 7) * 0.05, 100 + i, i % 2 ? 1 : -1);
+    const heard = unpackTrades(await live.trades(ACME, SESSION));
+    expect(heard).toHaveLength(1200);
+    expect(heard[1199]).toEqual([OPEN + 119_900, 1000.1, 1299, 1]);
+    expect(await live.trades({ ...ACME, symbol: 'NONE' }, SESSION)).toMatchObject({ seq: 0 });
+  });
+
+  it('knows yesterday\'s levels from whatever the source kept of it', async () => {
+    const asked: string[] = [];
+    const day = (date: string) => { asked.push(date); return closesOf.map(candle => ({ ...candle, at: candle.at - 24 * 60 * MIN })); };
+    const desk = (provider: object) => new FlowDesk({ universe: [ACME], now: () => OPEN, provider });
+    const closes = closesOf.map(candle => candle.close);
+    const modelled = await desk({ tapePath: async (_: unknown, date: string) => ({ prevOi: null, candles: day(date) }) }).before(ACME, SESSION);
+    expect(asked).toEqual(['2026-12-22']);
+    expect(modelled).toMatchObject({ session: '2026-12-22', kind: 'modelled', close: closes.at(-1) });
+    expect(modelled.high).toBeGreaterThanOrEqual(Math.max(...closes));
+    expect(modelled.poc).toBeGreaterThanOrEqual(modelled.val);
+    expect(modelled.poc).toBeLessThanOrEqual(modelled.vah);
+    const candles = [0, 1, 2].map(i => ({ at: OPEN - 24 * 60 * MIN + i * MIN, open: 1000, high: 1001 + i, low: 999, close: 1000 + i, volume: 500 }));
+    expect(await desk({ futures: async () => [{ candles }] }).before(ACME, SESSION)).toMatchObject({ kind: 'estimated', high: 1003, low: 999, close: 1002 });
+    const minutes: TapeMinute[] = [];
+    foldPrint(minutes, [OPEN - 24 * 60 * MIN, 1010, 50, 1], 0.1);
+    expect(await desk({ tapeBefore: async () => ({ band: 0.1, minutes: minutes.map(packMinute) }) }).before(ACME, SESSION)).toMatchObject({ kind: 'trades', high: 1010, low: 1010 });
+    expect(await desk({ tapePath: async () => null }).before(ACME, SESSION)).toMatchObject({ kind: 'none', high: null, poc: null });
+    expect(await desk({ futures: async () => { throw new Error('down'); } }).before(ACME, SESSION)).toBeNull();
+  });
+
+  it('scans every name for moments, and looked back on tells of nothing that came later', async () => {
+    const clock = { at: OPEN + 200 * MIN + 1 };
+    const desk = replay(clock);
+    let now = await desk.scan(SESSION);
+    for (let i = 0; i < 20 && now.pending; i++) { await new Promise(resolve => setTimeout(resolve, 20)); now = await desk.scan(SESSION); }
+    expect(now).toMatchObject({ pending: 0, at: OPEN + 200 * MIN });
+    expect(now.events.length).toBeGreaterThan(0);
+    expect(now.events.every((event: ScanEvent) => event.s === 'ACME' && event.at < now.at && !('worth' in event))).toBe(true);
+    expect(now.events.map((event: ScanEvent) => event.at)).toEqual(now.events.map((event: ScanEvent) => event.at).sort((a: number, b: number) => b - a));
+    const then = await desk.scan(SESSION, OPEN + 60 * MIN);
+    expect(then.at).toBe(OPEN + 60 * MIN);
+    expect(then.events.every((event: ScanEvent) => event.at < then.at)).toBe(true);
+  });
+
   it('says so when the source has neither trades nor volume', async () => {
     const desk = new FlowDesk({ universe: [ACME], now: () => OPEN, provider: {} });
     desk.take('ACME', [{ candles: [{ at: OPEN, close: 1000 }] }], SESSION);
     expect(await desk.snapshot(ACME, SESSION)).toMatchObject({ kind: 'none', minutes: [], book: null });
+  });
+});
+
+describe('Dhan\'s earlier session', () => {
+  it('is read from the tape kept of it, and is nothing when none was', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'of-dhan-'));
+    vi.stubEnv('MF_DATA_DIR', dir);
+    fs.mkdirSync(path.join(dir, 'dhan'));
+    fs.writeFileSync(path.join(dir, 'dhan', 'tape-2026-12-22.json.gz'), gzipSync(JSON.stringify({ session: '2026-12-22', tapes: [{ symbol: 'ACME', band: 0.1, minutes: [[1]] }] })));
+    const dhan = createDhanProvider([ACME]);
+    expect(await dhan.tapeBefore(ACME, '2026-12-22')).toEqual({ band: 0.1, minutes: [[1]] });
+    expect(await dhan.tapeBefore({ symbol: 'OTHER' }, '2026-12-22')).toBeNull();
+    expect(await dhan.tapeBefore(ACME, '2026-12-21')).toBeNull();
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
 

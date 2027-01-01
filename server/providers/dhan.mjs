@@ -430,7 +430,8 @@ export function createDhanProvider(universe) {
   function loadTape() {
     if (!sink) return;
     try { sink.load(JSON.parse(gunzipSync(fs.readFileSync(tapeFile())).toString('utf8'))); } catch { /* nothing kept for this session */ }
-    try { for (const old of fs.readdirSync(dataDir)) if (/^tape-/.test(old) && !old.includes(session)) fs.rmSync(path.join(dataDir, old)); } catch { /* first run */ }
+    // The latest earlier one stays: its levels are drawn on today's chart.
+    try { for (const old of fs.readdirSync(dataDir).filter(name => /^tape-\d{4}-\d{2}-\d{2}\.json\.gz$/.test(name) && name < path.basename(tapeFile())).sort().slice(0, -1)) fs.rmSync(path.join(dataDir, old)); } catch { /* first run */ }
   }
 
   let backfilling = false;
@@ -541,6 +542,7 @@ export function createDhanProvider(universe) {
   }
 
   let firstBuild = true;
+  let earlierTapes = null;
   const provider = {
     id: 'dhan',
     label: 'Dhan',
@@ -565,6 +567,15 @@ export function createDhanProvider(universe) {
 
     /** Trades and books go to `to` as they come. */
     tape(to) { sink = to; },
+
+    /** A name's tape of an earlier session, when it was kept here. */
+    async tapeBefore(u, date) {
+      if (earlierTapes?.date !== date) {
+        earlierTapes = { date, bySymbol: new Map() };
+        try { for (const held of JSON.parse(gunzipSync(fs.readFileSync(path.join(dataDir, `tape-${date}.json.gz`))).toString('utf8')).tapes) earlierTapes.bySymbol.set(held.symbol, { band: held.band, minutes: held.minutes }); } catch { /* not kept */ }
+      }
+      return earlierTapes.bySymbol.get(u.symbol) ?? null;
+    },
 
     /** Someone has a name open: its book in twenty levels, when asked for in .env. */
     focus(u) {

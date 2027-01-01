@@ -44,7 +44,7 @@ An option chain shows you one stock. A heatmap shows you a colour. **Order Flow 
 - **Where option writers stand.** Open interest by strike gives each name its support, its resistance and the zone where fresh positions were added.
 - **A reason for every rank.** Pin any stock and see five checks of conviction: positions opened with the move, spot agrees, the last hour agrees, option writers lean the same way, the sector agrees.
 - **Real data, no keys, any hour.** Build a session from NSE's own archive in one command, replay two recorded days, or run the simulated market. Plug in your own feed when you are ready.
-- **Order flow in full.** The [Flow desk](#the-flow-desk) opens any name up: footprint, running delta, depth map, volume and market profile, large trades, absorption, gamma by strike, the order book and the tape.
+- **Order flow in full.** The [Flow desk](#the-flow-desk) opens any name up: footprint, running delta, depth map, volume and market profile, sweeps, absorption, hidden size, gamma by strike, the order book and the tape, with alerts, practice orders and a scanner over every name.
 - **Live, tick by tick.** With your Dhan account the board moves as trades happen, not once a minute.
 - **Nothing missed.** The radar lists every open-interest surge, fast move, volume burst and broken level as it happens; the time machine takes the whole board back to any minute of the day.
 - **Yours, on your computer.** A private server that only your machine can reach, an open codebase you can read, change and extend.
@@ -75,6 +75,11 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
 January 2027:
 
 - **The [Flow desk](#the-flow-desk):** the order-flow tools of the professional platforms for every F&O name, in six charts, with the order book and the tape beside them. On its own page too (`?desk=RELIANCE`).
+- **Bars that close on what traded:** by volume, trades, range, delta or seconds, for the footprint and the candles.
+- **The order book read for you:** large orders and how each ended, hidden size, what was added and pulled, and its balance through the day. Sweeps, and delta split into large and small trades.
+- **Your own marks:** measure any stretch, start an average at any bar, draw price lines, and be alerted on the chart, by sound or on the desktop.
+- **Practice orders:** buy and sell on the tape with no money, from a ticket or the ladder. Nothing is sent to a broker.
+- **The whole market's order flow:** a heat map of who led each quarter of an hour, and a scanner of what just happened in every name.
 - **The `http` provider keeps open, high, low and volume.** They were dropped before, so VWAP, volume signals and order flow had nothing to work from.
 - **Priced-in move and ATM IV in a replay** are read at the price the closing premiums were set at, not at the replay's moving spot.
 
@@ -172,7 +177,12 @@ December 2026:
     <td width="50%"><img src="docs/flow-desk-strikes.webp" alt="Open interest, net gamma and implied volatility by strike"></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/flow-desk-market.webp" alt="The market map: every name by price change against delta, with the most bought, the most sold and those that moved against their trades"></td>
+    <td width="50%"><img src="docs/flow-desk-heat.webp" alt="The heat map: each quarter of an hour's delta as a share of volume, for every name"></td>
+    <td width="50%"><img src="docs/flow-desk-scan.webp" alt="The scanner: absorption, divergence, exhaustion, stacked imbalances and large trades in every name, newest first"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/flow-desk-practice.webp" alt="Practice orders: a position with its target and stop on the chart, orders on the ladder, and what was added and pulled"></td>
+    <td width="50%"><img src="docs/flow-desk-market.webp" alt="The market map: every name by price change against delta, with the most bought, the most sold and those that moved against their trades"></td>
   </tr>
 </table>
 
@@ -185,6 +195,8 @@ Open it from the **Flow desk** tab, from a stock's detail, or as its own page wi
 | Tool | What it shows | Where |
 |---|---|---|
 | **Footprint** | Lots sold at the bid and bought at the ask at every price inside each bar; or their delta; or the volume | Footprint |
+| **Bars by volume, trades, range, delta or seconds** | A bar closes when that much has traded, so busy stretches open up and quiet ones fold together. Three sizes that suit each name | Footprint, Candles |
+| **Busiest cells** | The top 1 or 3 in 100 cells on screen, boxed | Footprint (Layers) |
 | **Imbalance** | A price where one side traded 3 times the other, read on the diagonal (2 to 5 times, your choice) | Footprint |
 | **Stacked imbalance** | Three or more of them in a row: a zone, drawn until price trades through it | Footprint, Candles |
 | **Unfinished auction** | Both sides still trading at a bar's very high or low | Footprint |
@@ -193,17 +205,38 @@ Open it from the **Flow desk** tab, from a stock's detail, or as its own page wi
 | **Speed of the tape** | Trades a minute against the usual | under the chart, Tape |
 | **Large trades** | Bubbles sized by lots; a solid ring bought, a broken ring sold | Candles, Depth map |
 | **Absorption, exhaustion, divergence** | One side pushing with no result; a new extreme on hardly any trade; price and running delta parting | Candles, Events |
+| **Sweeps** | One side taking three or more prices in a row within moments; the day's 12 largest | Candles, Events |
+| **Delta by trade size** | Running delta of the large trades and of the small ones, each about a third of the volume | under the chart (Layers) |
 | **Depth map** | The order book through time: what waited at each price, and for how long | Depth map |
-| **Order book ladder** | What waits at each price now, with what traded there in the last five minutes | beside the chart |
+| **Large orders** | The largest that stood in the book, with their lots and how each ended: pulled before price came, or traded through | Depth map, Events |
+| **Hidden size** | Far more traded at a price than the book ever showed there, and the price held (an iceberg order looks like this) | Candles, Events |
+| **Book balance** | The buyers' share of everything waiting, through the day | under the chart |
+| **Order book ladder** | What waits at each price now, with what traded there in the last five minutes, or what was added and pulled in the last 30 seconds | beside the chart |
 | **Tape** | Every trade, with size filters | beside the chart |
 | **Volume profile** | Volume by price and side, over the session or what is on screen; heavy and thin prices | Profile, and beside the charts |
 | **POC and value area** | The most traded price, and the prices holding 70% of the volume | every chart |
+| **Moving value area** | Where the POC and value area stood at each moment | Footprint, Candles (Layers) |
+| **Untouched POCs** | The busiest price of a half hour, until price trades there again | Footprint, Candles (Layers) |
+| **Yesterday** | Its high, low, close and POC, where the source still has that session | every chart |
 | **Market profile (TPO)** | A letter for each half hour a price was visited; first hour, single prints, poor highs and lows | Profile |
 | **Delta by price** | Who was ahead at each price | Profile |
 | **VWAP and its bands** | The average traded price, with one and two deviations | Footprint, Candles |
+| **Average from a bar** | A VWAP counted from any bar you press (an anchored VWAP), up to four | Footprint, Candles (`V`) |
+| **Measure** | Drag across a stretch for its volume, delta, range and its own profile | every chart (`M`) |
+| **Price lines** | Your levels, kept for each name | every chart (`L`) |
+| **Alerts** | Price crossing a line, large trades, any of the moments above, or anything in a starred name: on the chart, by sound, on the desktop | beside the chart |
+| **Practice orders** | Market, limit and stop orders with a target and a stop, filled from this tape | beside the chart, ladder |
 | **Option walls, gamma flip** | The strikes with the most open interest, and the price where hedging turns from calming moves to feeding them | every chart, Strikes |
 | **Net gamma, IV by strike** | What hedgers must trade for a 1% move, and the volatility smile | Strikes |
 | **Market map** | Every name by price change against delta: who moved, and whether the trades agreed | Market |
+| **Heat map** | Each quarter of an hour's delta as a share of its volume, for every name and sector | Market |
+| **Scanner** | Absorption, divergence, exhaustion, stacked imbalances, delta turns and large trades in every name, newest first. Press one to open the name at that moment | Market |
+
+### Practice orders
+
+Practice is for learning to read the tape with something at stake but no money. A market order takes the book as it stands. A limit order waits behind the lots already at its price and fills as they trade; a stop fires when price trades through it. The position, its orders and its profit are kept in your browser for the session, for each name, and can be saved as CSV.
+
+It is not trading. **Order Flow has no way to send an order to a broker:** its server only answers reads. Practice leaves out brokerage, taxes and charges, assumes your order changes nothing for anybody else, and needs a source with trades, so it is off for estimated ones.
 
 ### What the numbers are made of
 
@@ -212,7 +245,7 @@ Order flow needs every trade and the order book. Few sources give them, so the d
 | Badge | Sources | Trades | Order book |
 |---|---|---|---|
 | **Live trades** | Dhan | Real, each set against the bid and ask that stood. The feed sends a few updates a second, so trades between two updates count as one | Five levels; 20 for NSE names open on the desk with `DHAN_DEPTH=20` |
-| **Estimated** | API Bridge, Upstox, any JSON API that gives volume | Each minute's real volume, split into bought and sold by how far price moved in it. No tape, imbalances or large trades: a candle cannot show them | none |
+| **Estimated** | API Bridge, Upstox, any JSON API that gives volume | Each minute's real volume, split into bought and sold by how far price moved in it. No tape, imbalances, sweeps, practice or large trades: a candle cannot show them. Bars by volume, range and delta are built from whole minutes | none |
 | **Modelled trades** | Demo, recorded, archive | Simulated to fit the session's prices, never looking ahead of the clock | Simulated |
 
 Use a modelled session to learn the tools, **not to judge that day**: the prices are the session's own (simulated in the demo), the trades inside them are not.
@@ -444,6 +477,9 @@ All responses are JSON. The page uses these; so can anything else.
 | `GET /api/futures/<SYMBOL>?session=YYYY-MM-DD` | `{ symbol, session, months: [{ date, prevClose, prevOi, candles: [{ at, close, oi }] }] }`, nearest month first. |
 | `GET /api/flow?until=<ms>` | Every underlying's units bought and sold: the day, the last hour, the last 15 minutes, the largest trades; with `until`, as it stood then. |
 | `GET /api/flow/<SYMBOL>` | Its tape for the session: volume by price and side each minute, the order book and its history, the largest and latest trades, and `kind`: `trades`, `estimated`, `modelled` or `none`. |
+| `GET /api/flow/<SYMBOL>/trades` | Every trade of the session so far, packed in columns; none where the source has no trades. |
+| `GET /api/flow/<SYMBOL>/before` | The session before: its high, low, close, POC and value area; `null`s where the source no longer has it. |
+| `GET /api/flow/scan?until=<ms>` | Order-flow moments across every name, newest first, on closed five-minute bars. `pending` says how many names are still to be read. |
 | `GET /api/flow/<SYMBOL>/stream` | Server-sent events: `tape` (the same, once), then `trades` (each new trade and the book). |
 
 ## Security

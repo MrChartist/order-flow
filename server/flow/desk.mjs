@@ -9,11 +9,19 @@
  * The page asks for one name in full (snapshot, then updates) or for all of
  * them in totals.
  */
-import { bandFor, estimateMinutes, fillMinutes, MINUTE_MS, packColumn, packMinute, unpackColumn, unpackMinute } from '../../src/lib/orderFlow.ts';
+import { rowsFor, volumeProfile } from '../../src/features/flow-desk/profile.ts';
+import { getPreviousTradingDay, marketParts } from '../../src/lib/marketSession.ts';
+import { bandFor, estimateMinutes, fillMinutes, MINUTE_MS, packColumn, packMinute, packTrades, unpackColumn, unpackMinute } from '../../src/lib/orderFlow.ts';
 import { ModelRun, TapeModel } from './model.mjs';
+import { scanName } from './scan.mjs';
 import { Tape } from './tape.mjs';
 
 const SPARK_MINUTES = 15;
+/** The scan reads five-minute bars, and sends at most this many moments. */
+const SCAN_MS = 5 * MINUTE_MS;
+const SCAN_MOST = 4000;
+/** Large trades kept, by rupees, of every name's largest. */
+const SCAN_BLOCKS = 60;
 const pause = () => new Promise(resolve => setImmediate(resolve));
 const noTape = symbol => new Tape({ symbol, band: 1, kind: 'none' });
 
@@ -33,6 +41,10 @@ export class FlowDesk {
     this.without = new Set();
     this.lastNow = 0;
     this.totalsHeld = null;
+    /** symbol → what the session before this one left, or the promise of it. */
+    this.earlier = new Map();
+    this.scans = new Map();
+    this.scanning = null;
     this.filling = null;
     this.style = provider.tape ? 'trades' : provider.tapePath ? 'modelled' : 'estimated';
     provider.tape?.({
@@ -58,6 +70,7 @@ export class FlowDesk {
     this.candles.clear();
     this.guesses.clear();
     this.without.clear();
+    this.scans.clear();
     this.totalsHeld = null;
   }
 
@@ -123,6 +136,103 @@ export class FlowDesk {
     };
   }
 
+  /** Every trade of the session so far, one by one; none where the source has no trades. */
+  async trades(u, session) {
+    const tape = await this.ready(u, session);
+    const from = this.runs.get(u.symbol)?.trades() ?? tape?.log ?? [];
+    return { schema: 1, symbol: u.symbol, session, seq: tape?.seq ?? 0, ...packTrades(from) };
+  }
+
+  /** Where the session before this one traded: from its own tape, its path, or its candles, whichever the source still has. */
+  before(u, session) {
+    const key = `${session}|${u.symbol}`;
+    let held = this.earlier.get(key);
+    if (held) return held;
+    if (this.earlier.size > 600) this.earlier.clear();
+    held = this.readBefore(u, session).catch(() => null);
+    this.earlier.set(key, held);
+    // A source that failed is asked again later.
+    void held.then(file => { if (!file) setTimeout(() => this.earlier.delete(key), 60_000).unref?.(); });
+    return held;
+  }
+  async readBefore(u, session) {
+    const earlier = marketParts(getPreviousTradingDay(1, new Date(`${session}T12:00:00+05:30`))).dateKey;
+    const { provider } = this;
+    const nothing = { high: null, low: null, close: null, poc: null, vah: null, val: null };
+    let minutes = [];
+    let band = 1;
+    let kind = 'none';
+    const kept = await provider.tapeBefore?.(u, earlier);
+    if (kept) {
+      ({ band } = kept);
+      minutes = kept.minutes.map(unpackMinute);
+      kind = 'trades';
+    } else if (provider.tapePath) {
+      const path = await provider.tapePath(u, earlier);
+      if (path?.candles?.length) {
+        band = bandFor(path.candles[0].close);
+        const tape = new Tape({ symbol: u.symbol, band, kind: 'modelled' });
+        new ModelRun(new TapeModel({ underlying: u, session: earlier, band, ...path }), tape).advance(Infinity);
+        ({ minutes } = tape);
+        kind = 'modelled';
+      }
+    } else {
+      const candles = (await provider.futures(u, earlier))?.[0]?.candles ?? [];
+      band = bandFor(candles[0]?.close ?? 1);
+      minutes = estimateMinutes(candles, band);
+      kind = minutes.length ? 'estimated' : 'none';
+    }
+    if (!minutes.length) return { schema: 1, symbol: u.symbol, session: earlier, kind: 'none', ...nothing };
+    const high = Math.max(...minutes.map(minute => minute.high));
+    const low = Math.min(...minutes.map(minute => minute.low));
+    const profile = volumeProfile(minutes, band, rowsFor(high - low, band, 40));
+    return { schema: 1, symbol: u.symbol, session: earlier, kind, high, low, close: minutes.at(-1).close, poc: profile?.poc ?? null, vah: profile?.vah ?? null, val: profile?.val ?? null };
+  }
+
+  /**
+   * The order-flow moments of every name by `until` (now when left out), newest
+   * first. A name is read again once it has a new five-minute bar; a few at a
+   * time, so that the stream never waits for it.
+   */
+  async scan(session, until = Infinity) {
+    const now = this.turn(session);
+    const end = Math.floor(Math.min(until, now) / SCAN_MS) * SCAN_MS;
+    const live = until >= now;
+    if (this.style === 'modelled') {
+      const missing = this.universe.filter(u => !this.runs.has(u.symbol) && !this.without.has(u.symbol));
+      if (missing.length) this.fill(missing, session);
+      for (const run of this.runs.values()) run.advance(now);
+    }
+    const key = live ? 'live' : String(end);
+    let held = this.scans.get(key);
+    if (!held) {
+      // Each moment looked back to is kept a while; the live one always.
+      const old = [...this.scans.keys()].filter(item => item !== 'live');
+      if (old.length > 5) this.scans.delete(old[0]);
+      this.scans.set(key, held = { names: new Map(), busy: null });
+    }
+    const due = this.universe.filter(u => held.names.get(u.symbol)?.end !== end && (this.tapes.has(u.symbol) || this.candles.has(u.symbol)));
+    if (due.length) {
+      held.busy ??= (async () => {
+        for (const [i, u] of due.entries()) {
+          if (session !== this.session) break;
+          const minutes = this.minutesOf(u.symbol).filter(minute => minute.at + MINUTE_MS <= end);
+          const tape = this.tapes.get(u.symbol);
+          held.names.set(u.symbol, { end, events: scanName(u, minutes, tape?.band ?? this.bandOf(u.symbol), session, end, tape?.big ?? []) });
+          if (i % 3 === 2) await pause();
+        }
+      })().finally(() => { held.busy = null; });
+      // Answer with what there is when it takes long; the page asks again.
+      await Promise.race([held.busy, new Promise(resolve => setTimeout(resolve, 1_500))]);
+    }
+    const waiting = this.universe.filter(u => !this.without.has(u.symbol) && held.names.get(u.symbol)?.end !== end);
+    const pending = this.style === 'modelled' ? waiting.length : waiting.filter(u => this.candles.has(u.symbol) || this.tapes.has(u.symbol)).length;
+    const all = [...held.names.values()].flatMap(name => name.events);
+    const least = all.map(event => event.worth ?? 0).sort((a, b) => b - a)[SCAN_BLOCKS] ?? 0;
+    const events = all.filter(event => event.worth == null || event.worth > least).sort((a, b) => b.at - a.at || a.s.localeCompare(b.s)).slice(0, SCAN_MOST).map(({ worth, ...event }) => event);
+    return { schema: 1, session, at: end, pending, events };
+  }
+
   /**
    * Buys and sells of every name as they stood at `until` (now when left out).
    * A replay's tapes are built a few at a time, so the first ask may find some
@@ -166,6 +276,7 @@ export class FlowDesk {
     const hour = [0, 0];
     const quarter = [0, 0];
     const run = [];
+    const vol = [];
     const first = minutes[0].at;
     let last = null;
     for (const minute of minutes) {
@@ -174,16 +285,18 @@ export class FlowDesk {
       day[0] += minute.buy; day[1] += minute.sell;
       if (minute.at >= end - 60 * MINUTE_MS) { hour[0] += minute.buy; hour[1] += minute.sell; }
       if (minute.at >= end - 15 * MINUTE_MS) { quarter[0] += minute.buy; quarter[1] += minute.sell; }
-      run[Math.floor((minute.at - first) / (SPARK_MINUTES * MINUTE_MS))] = Math.round((day[0] - day[1]) / u.lot);
+      const slot = Math.floor((minute.at - first) / (SPARK_MINUTES * MINUTE_MS));
+      run[slot] = Math.round((day[0] - day[1]) / u.lot);
+      vol[slot] = Math.round((day[0] + day[1]) / u.lot);
       last = minute;
     }
     if (!last) return null;
-    for (let i = 0; i < run.length; i++) run[i] ??= run[i - 1] ?? 0;
+    for (let i = 0; i < run.length; i++) { run[i] ??= run[i - 1] ?? 0; vol[i] ??= vol[i - 1] ?? 0; }
     const tape = this.tapes.get(u.symbol);
     const big = [0, 0];
     for (const print of tape?.big ?? []) if (print[0] <= end) big[print[3] > 0 ? 0 : 1] += print[2];
     const whole = pair => pair.map(Math.round);
-    return { s: u.symbol, kind: tape?.kind ?? 'estimated', price: last.close, day: whole(day), hour: whole(hour), quarter: whole(quarter), big: whole(big), run };
+    return { s: u.symbol, kind: tape?.kind ?? 'estimated', price: last.close, day: whole(day), hour: whole(hour), quarter: whole(quarter), big: whole(big), run, vol };
   }
 
   // ── Kept on disk, for a live source whose trades cannot be asked for again ──

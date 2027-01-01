@@ -1,4 +1,4 @@
-import { MINUTE_MS, type TapeMinute } from '@/lib/orderFlow';
+import { MINUTE_MS, type TapeMinute } from '../../lib/orderFlow.ts';
 
 /**
  * Minutes added up into bars, and what a footprint shows in them: the units
@@ -61,19 +61,21 @@ export interface BarOptions {
   now: number;
   oiAt?: ReadonlyMap<number, number>;
   oiBefore?: number | null;
+  /** The stretches given are bars already (chunks.ts): when each ends, and whether the last is done. */
+  cut?: { ends: readonly number[]; closed: boolean };
 }
 
-export function buildBars(minutes: readonly TapeMinute[], { span, open, merge, ratio, now, oiAt, oiBefore = null }: BarOptions): FlowBar[] {
+export function buildBars(minutes: readonly TapeMinute[], { span, open, merge, ratio, now, oiAt, oiBefore = null, cut }: BarOptions): FlowBar[] {
   const width = span * MINUTE_MS;
   const bars: FlowBar[] = [];
   let bar: FlowBar | null = null;
   let cvd = 0;
   let oi = oiBefore;
-  for (const minute of minutes) {
-    const at = open + Math.floor((minute.at - open) / width) * width;
+  for (const [n, minute] of minutes.entries()) {
+    const at = cut ? minute.at : open + Math.floor((minute.at - open) / width) * width;
     if (!bar || bar.at !== at) {
       bar = {
-        at, end: at + width, open: minute.open, high: minute.high, low: minute.low, close: minute.close, buy: 0, sell: 0, volume: 0, delta: 0, top: 0, bottom: 0, prints: 0,
+        at, end: cut ? cut.ends[n] : at + width, open: minute.open, high: minute.high, low: minute.low, close: minute.close, buy: 0, sell: 0, volume: 0, delta: 0, top: 0, bottom: 0, prints: 0,
         cvdOpen: cvd, cvdHigh: cvd, cvdLow: cvd, cvd, row: 0, buys: [], sells: [], poc: 0, most: 0, buyAhead: [], sellAhead: [], openHigh: null, openLow: null,
         oi: null, oiChange: null, est: false, forming: false,
       };
@@ -94,7 +96,7 @@ export function buildBars(minutes: readonly TapeMinute[], { span, open, merge, r
     cvd += minute.buy - minute.sell;
     bar.cvd = cvd;
     for (let i = 0; i < minute.cells.length; i += 2) addRow(bar, Math.floor((minute.row + i / 2) / merge), minute.cells[i], minute.cells[i + 1]);
-    const held = oiAt?.get(minute.at);
+    const held = cut ? lastOi(oiAt, minute.at, cut.ends[n]) : oiAt?.get(minute.at);
     if (held != null && held > 0) {
       bar.oiChange = oi == null ? bar.oiChange : (bar.oiChange ?? 0) + held - oi;
       bar.oi = oi = held;
@@ -103,7 +105,7 @@ export function buildBars(minutes: readonly TapeMinute[], { span, open, merge, r
   const mean = meanCell(bars);
   for (const item of bars) {
     item.volume = item.buy + item.sell;
-    item.forming = item.end > now;
+    item.forming = cut ? item === bars[bars.length - 1] && !cut.closed : item.end > now;
     let heaviest = -1;
     item.buys.forEach((buy, i) => {
       const sell = item.sells[i];
@@ -114,8 +116,16 @@ export function buildBars(minutes: readonly TapeMinute[], { span, open, merge, r
       item.sellAhead.push(!item.est && i < item.buys.length - 1 && sell >= mean * 0.6 && sell >= ratio * item.buys[i + 1]);
     });
   }
-  markEnds(bars, minutes, width, open);
+  if (cut) bars.forEach((item, i) => { if (!item.est && !item.forming) { const { ends } = minutes[i]; item.openHigh = ends[0] > 0 && ends[1] > 0; item.openLow = ends[2] > 0 && ends[3] > 0; } });
+  else markEnds(bars, minutes, width, open);
   return bars;
+}
+
+/** Open interest comes once a minute: the last reading whose minute ended within the bar. */
+function lastOi(oiAt: ReadonlyMap<number, number> | undefined, from: number, to: number): number | undefined {
+  if (!oiAt) return undefined;
+  for (let at = Math.floor(to / MINUTE_MS) * MINUTE_MS - MINUTE_MS; at + MINUTE_MS > from; at -= MINUTE_MS) { const held = oiAt.get(at); if (held != null) return held; }
+  return undefined;
 }
 
 function addRow(bar: FlowBar, row: number, buy: number, sell: number) {

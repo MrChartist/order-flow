@@ -1,12 +1,15 @@
 import { DEPTH_STEP_MS, MINUTE_MS, rowOf, type Book, type DepthColumn, type Print } from '@/lib/orderFlow';
 import { clockOf } from '../market-flow/marketFlowModel';
 import type { FlowBar, StackedZone } from './bars';
-import { compact, deltaShare, pct, priceText, signed } from './deskText';
+import { clockSeconds, compact, deltaShare, pct, priceText, signed } from './deskText';
 import type { CellStyle, PaneKey } from './deskPrefs';
 import type { DeskEvent } from './events';
 import type { Inks } from './inks';
+import type { NakedPoc, ValuePoint } from './levels';
+import type { BalancePoint, Wall } from './liquidity';
 import type { VolumeProfile, VwapPoint } from './profile';
 import { clamp, niceStep, spread, ticksOf, timeTicks, type Box, type Scale } from './scale';
+import type { SizeSplit } from './trades';
 
 /**
  * The chart's layers, each a function that paints one thing on a canvas. They
@@ -70,11 +73,15 @@ export function paintGrid(pen: Pen, scale: Scale, panes: readonly PaneBox[], axi
   const right = plot.left + plot.width;
   for (const price of ticksOf(scale.low, scale.high, step)) rule(pen, plot.left, scale.y(price), right, scale.y(price), inks.grid);
   const bottom = panes.length ? panes[panes.length - 1].top + panes[panes.length - 1].height : plot.top + plot.height;
+  let said = '';
   for (const at of timeTicks(scale, compactAxis ? 56 : 76)) {
     const x = scale.x(at);
     if (x < plot.left || x > right) continue;
     rule(pen, x, plot.top, x, bottom, inks.grid);
-    if (x > plot.left + 16 && x < right - 14) write(pen, clockOf(at), x, axisTop + 10, { align: 'center' });
+    // Where bars do not keep time, two in a row can start in the same minute.
+    const text = scale.warp || at % MINUTE_MS === 0 ? clockOf(at) : clockSeconds(at);
+    if (text !== said && x > plot.left + 16 && x < right - 14) write(pen, text, x, axisTop + 10, { align: 'center' });
+    said = text;
   }
 }
 
@@ -162,7 +169,7 @@ export function paintCandle({ ctx, inks }: Pen, scale: Scale, item: FlowBar, x: 
   bar(ctx, Math.round(x), Math.round(top), Math.max(1, Math.round(width)), Math.max(1, Math.round(bottom - top)), width > 5 ? 'all' : 'none');
 }
 
-export interface FootprintLook { style: CellStyle; detail: Detail; rowHeight: number; lot: number; /** What the widest bar stands for. */ full: number; imbalances: boolean; deltas: boolean }
+export interface FootprintLook { style: CellStyle; detail: Detail; rowHeight: number; lot: number; /** What the widest bar stands for. */ full: number; imbalances: boolean; deltas: boolean; /** Cells from this many units are marked; 0 marks none. */ heavy: number }
 
 export function paintFootprint(pen: Pen, scale: Scale, item: FlowBar, x: number, barPx: number, look: FootprintLook) {
   const { ctx, inks } = pen;
@@ -228,6 +235,7 @@ export function paintFootprint(pen: Pen, scale: Scale, item: FlowBar, x: number,
       if (detail === 'figures') write(pen, compact(both / lot), left + 5, centre, { size, weight: poc ? 700 : 500, color: inks.text, alpha: poc ? 1 : 0.8 });
     }
     if (poc && rowPx >= 5) { ctx.strokeStyle = inks.text; ctx.lineWidth = 1; ctx.globalAlpha = 0.85; ctx.strokeRect(left + 0.5, Math.round(yTop) + 0.5, width - 1, Math.max(2, Math.round(high) - 1)); ctx.globalAlpha = 1; }
+    if (look.heavy && buy + sell >= look.heavy) { ctx.strokeStyle = inks.volume; ctx.lineWidth = 2; ctx.strokeRect(left + 1, Math.round(yTop) + 1, width - 2, Math.max(2, Math.round(high) - 2)); ctx.lineWidth = 1; }
   }
   // Both sides still traded at the very end: three dots, "to be continued".
   ctx.fillStyle = inks.text;
@@ -328,17 +336,22 @@ export function paintBubbles({ ctx, inks }: Pen, bubbles: readonly Bubble[]) {
 }
 
 export interface EventMark { x: number; y: number; event: DeskEvent }
-export function marksOf(scale: Scale, events: readonly DeskEvent[], middle: number): EventMark[] {
+/** Told of in the list only: zones and large orders are drawn in their own way. */
+const UNMARKED = new Set<DeskEvent['kind']>(['stacked', 'flipped', 'pulled', 'eaten']);
+/** Where each event's badge goes. `beside` finds the left edge of its bar, where a badge in the middle would hide the bar's figures. */
+export function marksOf(scale: Scale, events: readonly DeskEvent[], middle: number, beside?: (at: number) => number | null): EventMark[] {
   const out: EventMark[] = [];
   for (const event of events) {
-    if (event.kind === 'stacked' || event.kind === 'flipped') continue;
-    const x = scale.x(event.at + middle);
-    const y = scale.y(event.price) + (event.tone > 0 ? 16 : -16);
+    if (UNMARKED.has(event.kind)) continue;
+    const x = beside?.(event.at) ?? scale.x(event.at + (event.exact ? 0 : middle));
+    let y = scale.y(event.price) + (event.tone > 0 ? 16 : -16);
+    // Two at one spot stand one past the other.
+    while (out.some(mark => Math.abs(mark.x - x) < 13 && Math.abs(mark.y - y) < 15)) y += event.tone > 0 ? 17 : -17;
     if (x >= scale.plot.left && x <= scale.plot.left + scale.plot.width && y > scale.plot.top && y < scale.plot.top + scale.plot.height) out.push({ x, y, event });
   }
   return out;
 }
-const MARK_LETTER = { absorbed: 'A', diverged: 'D', spent: 'X', stacked: 'S', flipped: 'F' } as const;
+const MARK_LETTER: Partial<Record<DeskEvent['kind'], string>> = { absorbed: 'A', diverged: 'D', spent: 'X', swept: 'S', refilled: 'H' };
 /** A letter for what happened, in a badge that points the way it leans. */
 export function paintMarks(pen: Pen, scale: Scale, marks: readonly EventMark[], middle: number) {
   const { ctx, inks } = pen;
@@ -356,7 +369,7 @@ export function paintMarks(pen: Pen, scale: Scale, marks: readonly EventMark[], 
     ctx.lineTo(x + 4, y + 7 * tip);
     ctx.stroke();
     ctx.fill();
-    write(pen, MARK_LETTER[event.kind], x, y, { size: 9.5, weight: 750, align: 'center', color: inks.surface });
+    write(pen, MARK_LETTER[event.kind] ?? '', x, y, { size: 9.5, weight: 750, align: 'center', color: inks.surface });
   }
 }
 
@@ -440,6 +453,138 @@ export function paintBookBars({ ctx, inks }: Pen, scale: Scale, book: Book, band
   ctx.globalAlpha = 1;
 }
 
+export interface WallMark { x: number; y: number; width: number; height: number; wall: Wall; /** Where its size can be written without covering another's. */ label: { x: number; y: number; width: number; text: string } | null }
+/** The largest orders that stood in the book, outlined on its map. What ended each: a cross when it was pulled, a dot when price traded through. */
+export function paintWalls(pen: Pen, scale: Scale, walls: readonly Wall[], band: number, lot: number, most: number): WallMark[] {
+  const { ctx, inks } = pen;
+  const { plot } = scale;
+  const right = plot.left + plot.width;
+  const seen = walls.filter(wall => wall.price < scale.high && wall.price + band > scale.low && scale.x(wall.to) > plot.left && scale.x(wall.from) < right).sort((a, b) => b.units - a.units).slice(0, most);
+  const taken: Array<[number, number]> = [];
+  return seen.map(wall => {
+    const top = scale.y(wall.price + band);
+    const high = Math.max(4, scale.y(wall.price) - top);
+    const from = Math.max(plot.left - 4, scale.x(wall.from));
+    const to = scale.x(wall.to);
+    const width = Math.max(4, to - from);
+    ctx.strokeStyle = inks.surface;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(from, top, width, high);
+    ctx.strokeStyle = inks.text;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(from, top, width, high);
+    const middle = top + high / 2;
+    if (wall.end === 'pulled' || wall.end === 'eaten') {
+      ctx.beginPath();
+      if (wall.end === 'eaten') ctx.arc(to, middle, 4, 0, 7);
+      else { ctx.moveTo(to - 3.5, middle - 3.5); ctx.lineTo(to + 3.5, middle + 3.5); ctx.moveTo(to + 3.5, middle - 3.5); ctx.lineTo(to - 3.5, middle + 3.5); }
+      ctx.strokeStyle = inks.surface;
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.strokeStyle = ctx.fillStyle = inks.text;
+      ctx.lineWidth = 2;
+      if (wall.end === 'eaten') ctx.fill(); else ctx.stroke();
+    }
+    const text = compact(wall.units / lot);
+    ctx.font = `650 10px ${inks.font}`;
+    const wide = ctx.measureText(text).width + 8;
+    const x = clamp(from + 2, plot.left + 2, right - wide - 2);
+    const y = top - 8;
+    if (width > wide + 10 && y > plot.top + 40 && !taken.some(([tx, ty]) => Math.abs(tx - x) < wide + 6 && Math.abs(ty - y) < 14)) {
+      taken.push([x, y]);
+      return { x: from, y: top, width, height: high, wall, label: { x, y, width: wide, text } };
+    }
+    return { x: from, y: top, width, height: high, wall, label: null };
+  });
+}
+/** Their sizes, over the trades: half a figure behind a bubble reads as another figure. */
+export function nameWalls(pen: Pen, marks: readonly WallMark[]) {
+  const { ctx, inks } = pen;
+  for (const { label } of marks) {
+    if (!label) continue;
+    ctx.fillStyle = inks.surface;
+    ctx.globalAlpha = 0.9;
+    bar(ctx, label.x, label.y - 7, label.width, 14, 'all');
+    ctx.globalAlpha = 1;
+    write(pen, label.text, label.x + 4, label.y, { size: 10, weight: 650, color: inks.text });
+  }
+}
+
+// ── Levels that form as the day goes, and what the reader drew ──────────────
+
+/** The POC and value area as they stood at each moment: steps, as they move by whole rows. */
+export function paintDeveloping(pen: Pen, scale: Scale, points: readonly ValuePoint[]) {
+  const { ctx, inks } = pen;
+  for (const [key, width, dash, alpha] of [['poc', 2, [], 0.8], ['vah', 1, [3, 3], 0.7], ['val', 1, [3, 3], 0.7]] as const) {
+    ctx.save();
+    ctx.strokeStyle = inks.text;
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = width;
+    ctx.setLineDash([...dash]);
+    ctx.beginPath();
+    points.forEach((point, i) => { const x = scale.x(point.at); const y = scale.y(point[key]); if (i) { ctx.lineTo(x, scale.y(points[i - 1][key])); ctx.lineTo(x, y); } else ctx.moveTo(x, y); });
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/** Busy prices nobody has been back to, from the half hour that made them onwards. */
+export function paintNaked(pen: Pen, scale: Scale, pocs: readonly NakedPoc[], through: number) {
+  for (const poc of pocs) {
+    if (poc.price > scale.high || poc.price < scale.low) continue;
+    const from = Math.max(scale.plot.left, scale.x(poc.at));
+    const y = scale.y(poc.price);
+    rule(pen, from, y, through, y, pen.inks.volume, { width: 2, dash: [1, 4] });
+    write(pen, `POC ${clockOf(poc.at - 30 * MINUTE_MS)}`, clamp(from + 4, scale.plot.left + 74, scale.plot.left + scale.plot.width - 62), y - 8, { size: 10, weight: 600, color: pen.inks.text });
+  }
+}
+
+/** An average counted from where the reader put it. */
+export function paintAnchored(pen: Pen, scale: Scale, points: readonly VwapPoint[], at: number) {
+  const path = points.map(point => [scale.x(point.at + MINUTE_MS), scale.y(point.vwap)] as const);
+  line(pen, path, pen.inks.average, 2, { dash: [7, 4] });
+  const first = points[0];
+  if (!first) return;
+  const { ctx, inks } = pen;
+  ctx.beginPath();
+  ctx.arc(scale.x(at), scale.y(first.vwap), 4, 0, 7);
+  ctx.fillStyle = inks.average;
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = inks.surface;
+  ctx.stroke();
+}
+
+/** A stretch the reader measured: its bounds, its range, and what traded at each price in it. */
+export function paintStretch(pen: Pen, scale: Scale, held: { from: number; to: number; high: number; low: number }, profile: VolumeProfile | null) {
+  const { ctx, inks } = pen;
+  const left = scale.x(held.from);
+  const right = scale.x(held.to);
+  const width = Math.max(2, right - left);
+  ctx.fillStyle = inks.text;
+  ctx.globalAlpha = 0.05;
+  ctx.fillRect(left, scale.plot.top, width, scale.plot.height);
+  ctx.globalAlpha = 1;
+  for (const x of [left, right]) rule(pen, x, scale.plot.top, x, scale.plot.top + scale.plot.height, inks.text, { dash: [4, 3], alpha: 0.7 });
+  for (const price of [held.high, held.low]) rule(pen, left, scale.y(price), right, scale.y(price), inks.text, { alpha: 0.6 });
+  if (!profile) return;
+  const reach = clamp(width * 0.55, 30, 180);
+  const rowPx = (profile.height / (scale.high - scale.low)) * scale.plot.height;
+  for (let i = 0; i < profile.buys.length; i++) {
+    const y = scale.y((profile.row + i + 1) * profile.height);
+    const sell = (profile.sells[i] / profile.most) * reach;
+    const buy = (profile.buys[i] / profile.most) * reach;
+    const high = Math.max(1, rowPx - (rowPx > 4 ? 1 : 0));
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = inks.sell;
+    ctx.fillRect(left, y, sell, high);
+    ctx.fillStyle = inks.buy;
+    ctx.fillRect(left + sell + 1, y, buy, high);
+  }
+  ctx.globalAlpha = 1;
+  rule(pen, left, scale.y(profile.poc), right, scale.y(profile.poc), inks.text, { width: 2 });
+}
+
 // ── The profile beside the chart ────────────────────────────────────────────
 
 /** `area` gives the POC and value area when they were measured on other rows than these. */
@@ -465,12 +610,32 @@ export function paintProfile({ ctx, inks }: Pen, scale: Scale, profile: VolumePr
   ctx.globalAlpha = 1;
 }
 
+/** Buys less sells at each price, about a line down the middle: buyers to the right, sellers to the left. */
+export function paintDeltaProfile(pen: Pen, scale: Scale, profile: VolumeProfile, gutter: Box) {
+  const { ctx, inks } = pen;
+  const deltas = profile.buys.map((buy, i) => buy - profile.sells[i]);
+  const most = Math.max(1, ...deltas.map(Math.abs));
+  const half = gutter.width / 2 - 4;
+  const middle = Math.round(gutter.left + gutter.width / 2);
+  const rowPx = (profile.height / (scale.high - scale.low)) * scale.plot.height;
+  deltas.forEach((delta, i) => {
+    const y = scale.y((profile.row + i + 1) * profile.height);
+    if (y > scale.plot.top + scale.plot.height || y + rowPx < scale.plot.top) return;
+    const width = (Math.abs(delta) / most) * half;
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = delta >= 0 ? inks.buy : inks.sell;
+    bar(ctx, delta >= 0 ? middle : middle - width, y, width, Math.max(1, rowPx - (rowPx > 4 ? 1 : 0)), rowPx > 5 ? (delta >= 0 ? 'right' : 'left') : 'none');
+  });
+  ctx.globalAlpha = 1;
+  rule(pen, middle, scale.plot.top, middle, scale.plot.top + scale.plot.height, inks.hair);
+}
+
 // ── Panes under the chart ───────────────────────────────────────────────────
 
 export interface PaneBox { key: PaneKey; top: number; height: number }
 export const FIGURE_ROWS = ['Delta', 'Delta %', 'Most / least', 'Volume', 'OI change'] as const;
 
-export interface PaneLook { lot: number; barPx: number; /** Left edge of the strip that names each pane. */ names: number; right: number; events: readonly DeskEvent[]; middle: number }
+export interface PaneLook { lot: number; barPx: number; /** Left edge of the strip that names each pane. */ names: number; right: number; events: readonly DeskEvent[]; middle: number; split: SizeSplit | null; balance: readonly BalancePoint[] }
 
 export function paintPane(pen: Pen, scale: Scale, pane: PaneBox, bars: readonly FlowBar[], look: PaneLook) {
   const { ctx, inks } = pen;
@@ -539,13 +704,62 @@ export function paintPane(pen: Pen, scale: Scale, pane: PaneBox, bars: readonly 
       ctx.globalAlpha = 1;
     });
     if (last) title('Delta', signed(last.delta / lot), last.delta >= 0 ? inks.buyInk : inks.sellInk, `to ±${compact(most / lot)}`);
+  } else if (pane.key === 'sizes') {
+    const { split } = look;
+    const seen = (split?.points ?? []).filter(point => scale.x(point.at) > plot.left - 30 && scale.x(point.at) < right + 30);
+    if (!split || seen.length < 2) { title('By trade size', '—', inks.muted, 'needs every trade'); return; }
+    const values = seen.flatMap(point => [point.small, point.large]);
+    const high = Math.max(0, ...values);
+    const low = Math.min(0, ...values);
+    const y = (value: number) => top + ((high - value) / Math.max(1, high - low)) * room;
+    inside(ctx, box, () => {
+      rule(pen, plot.left, y(0), right, y(0), inks.hair);
+      line(pen, seen.map(point => [scale.x(point.at), y(point.small)] as const), inks.volume, 2, { dash: [5, 3] });
+      line(pen, seen.map(point => [scale.x(point.at), y(point.large)] as const), inks.text, 2);
+    });
+    const end = split.points[split.points.length - 1];
+    rule(pen, names + 8, pane.top + 12, names + 22, pane.top + 12, inks.text, { width: 2 });
+    write(pen, `Large, ${compact(split.large / lot)}+ lots`, names + 27, pane.top + 12, { size: 10.5, weight: 600 });
+    write(pen, signed(end.large / lot), names + 8, pane.top + 26, { size: 12, weight: 700, color: inks.text });
+    rule(pen, names + 8, pane.top + 43, names + 22, pane.top + 43, inks.volume, { width: 2, dash: [5, 3] });
+    write(pen, `Small, to ${compact(split.small / lot)}`, names + 27, pane.top + 43, { size: 10.5, weight: 600 });
+    write(pen, signed(end.small / lot), names + 8, pane.top + 57, { size: 12, weight: 700, color: inks.text });
+  } else if (pane.key === 'book') {
+    const seen = look.balance.filter(point => scale.x(point.at) > plot.left - 30 && scale.x(point.at) < right + 30);
+    const end = look.balance.at(-1);
+    if (!end || seen.length < 2) { title('Book balance', '—', inks.muted, 'no order book'); return; }
+    // Evened out over a minute, or more when a minute is a pixel or two: the book flickers, its lean does not.
+    const over = Math.max(4, Math.round((seen.length * 7) / plot.width));
+    const smooth = seen.map((point, i) => { const near = seen.slice(Math.max(0, i - over + 1), i + 1); return [scale.x(point.at + DEPTH_STEP_MS), near.reduce((sum, item) => sum + item.share, 0) / near.length] as const; });
+    const reach = Math.max(10, ...smooth.map(point => Math.abs(point[1] - 50))) * 1.05;
+    const middle = top + room / 2;
+    const y = (share: number) => middle - ((share - 50) / reach) * (room / 2);
+    inside(ctx, box, () => {
+      for (const [color, from, to] of [[inks.buy, pane.top, middle], [inks.sell, middle, pane.top + pane.height]] as const) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(plot.left, from, plot.width, to - from);
+        ctx.clip();
+        ctx.beginPath();
+        ctx.moveTo(smooth[0][0], middle);
+        for (const [x, share] of smooth) ctx.lineTo(x, y(share));
+        ctx.lineTo(smooth[smooth.length - 1][0], middle);
+        ctx.globalAlpha = 0.4;
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.restore();
+      }
+      rule(pen, plot.left, middle, right, middle, inks.hair);
+      line(pen, smooth.map(([x, share]) => [x, y(share)] as const), inks.text, 1.5);
+    });
+    title('Book balance', `${end.share.toFixed(0)}% buyers`, end.share >= 50 ? inks.buyInk : inks.sellInk, `level at 50%`);
   } else {
     // Fitted to what is on screen: counted from nought it would be a flat line late in a one-sided day.
     const high = shown.length ? Math.max(...shown.map(item => item.cvdHigh)) : 0;
     const low = shown.length ? Math.min(...shown.map(item => item.cvdLow)) : 0;
     const reach = Math.max(1, high - low);
     const y = (value: number) => top + ((high - value) / reach) * room;
-    const x = (item: FlowBar) => scale.x(Math.min(item.end, item.at + (barPx * scale.perPx) / 2));
+    const x = (item: FlowBar) => scale.x(item.at) + barPx / 2;
     inside(ctx, box, () => {
       const points = bars.filter(item => scale.x(item.end) > plot.left - barPx * 2 && scale.x(item.at) < right + barPx * 2).map(item => [x(item), y(item.cvd)] as const);
       const zero = clamp(y(0), pane.top, pane.top + pane.height);

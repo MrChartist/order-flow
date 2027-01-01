@@ -89,10 +89,10 @@ export function addCell(minute: TapeMinute, row: number, buy: number, sell: numb
 
 /**
  * Folds one trade into the minutes, in place: into the last one, or a new one
- * after it. A trade older than the last minute is left out. Side 0 (nothing
- * says who was in a hurry) is split evenly.
+ * after it. A trade older than the last minute is left out.
  */
-export function foldPrint(minutes: TapeMinute[], [at, price, units, side]: Print, band: number): TapeMinute | null {
+export function foldPrint(minutes: TapeMinute[], print: Print, band: number): TapeMinute | null {
+  const [at, price, units] = print;
   if (!(price > 0) || !(units > 0)) return null;
   const start = Math.floor(at / MINUTE_MS) * MINUTE_MS;
   let minute = minutes[minutes.length - 1];
@@ -101,9 +101,14 @@ export function foldPrint(minutes: TapeMinute[], [at, price, units, side]: Print
     minute = newMinute(start, price);
     minutes.push(minute);
   }
+  return addPrint(minute, print, band) ? minute : null;
+}
+
+/** Adds one trade to a stretch of them. Side 0 (nothing says who was in a hurry) is split evenly. */
+export function addPrint(minute: TapeMinute, [, price, units, side]: Print, band: number): boolean {
   const buy = side > 0 ? units : side < 0 ? 0 : units / 2;
   const sell = units - buy;
-  if (!addCell(minute, rowOf(price, band), buy, sell)) return null;
+  if (!addCell(minute, rowOf(price, band), buy, sell)) return false;
   const { ends } = minute;
   if (price > minute.high || !minute.prints) { ends[0] = 0; ends[1] = 0; }
   if (price < minute.low || !minute.prints) { ends[2] = 0; ends[3] = 0; }
@@ -118,7 +123,7 @@ export function foldPrint(minutes: TapeMinute[], [at, price, units, side]: Print
   minute.top = Math.max(minute.top, delta);
   minute.bottom = Math.min(minute.bottom, delta);
   minute.prints++;
-  return minute;
+  return true;
 }
 
 /** Keeps the largest trades, in time order. Returns true when this one is among them. */
@@ -241,6 +246,43 @@ export interface TapeSnapshot {
   book: Book | null;
 }
 
+/**
+ * A session's trades one by one, as differences so that they pack small: for
+ * each, milliseconds and paise since the one before, and units, below nought
+ * when sold. `even` lists those that nothing gives a side to.
+ */
+export interface TradesFile { schema: 1; symbol: string; session: string; /** The last trade in it, counted as the stream counts. */ seq: number; at: number[]; paise: number[]; units: number[]; even: number[] }
+
+export function packTrades(prints: Iterable<Readonly<Print>>): Pick<TradesFile, 'at' | 'paise' | 'units' | 'even'> {
+  const out = { at: [] as number[], paise: [] as number[], units: [] as number[], even: [] as number[] };
+  let before = 0;
+  let paid = 0;
+  for (const [at, price, size, side] of prints) {
+    const paise = Math.round(price * 100);
+    if (!side) out.even.push(out.at.length);
+    out.at.push(at - before);
+    out.paise.push(paise - paid);
+    out.units.push(side < 0 ? -size : size);
+    before = at;
+    paid = paise;
+  }
+  return out;
+}
+export function unpackTrades({ at, paise, units: sizes, even }: Pick<TradesFile, 'at' | 'paise' | 'units' | 'even'>): Print[] {
+  let time = 0;
+  let paid = 0;
+  const out = at.map((by, i): Print => { time += by; paid += paise[i]; return [time, paid / 100, Math.abs(sizes[i]), sizes[i] < 0 ? -1 : 1]; });
+  for (const i of even) if (out[i]) out[i][3] = 0;
+  return out;
+}
+
+/** Where the session before this one traded, for the same future. */
+export interface BeforeFile { schema: 1; symbol: string; session: string; kind: TapeKind; high: number | null; low: number | null; close: number | null; poc: number | null; vah: number | null; val: number | null }
+
+/** One moment somewhere in the market, from `/api/flow/scan`. */
+export interface ScanEvent { s: string; kind: string; at: number; price: number; tone: 1 | -1; title: string; detail: string }
+export interface ScanFile { schema: 1; session: string; at: number; pending: number; events: ScanEvent[] }
+
 /** What happened since: the trades after `from`, the book as it stands, and any minutes worked out again. */
 export interface TapeUpdate { at: number; from: number; prints: Print[]; book?: Book | null; minutes?: PackedMinute[] }
 
@@ -254,7 +296,8 @@ export interface FlowTotal {
   quarter: [number, number];
   /** Bought and sold in the session's largest trades. */
   big: [number, number];
-  /** Buys less sells since the open, in lots, every quarter of an hour. */
+  /** Buys less sells since the open, in lots, every quarter of an hour; and the volume likewise. */
   run: number[];
+  vol?: number[];
 }
 export interface FlowTotalsFile { schema: 1; session: string; at: number; pending: number; totals: FlowTotal[] }

@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { foldPrint, MINUTE_MS, packMinute, type Book, type FlowTotal, type Print, type TapeKind, type TapeMinute, type TapeSnapshot } from '@/lib/orderFlow';
+import { foldPrint, MINUTE_MS, packMinute, packTrades, type Book, type FlowTotal, type Print, type TapeKind, type TapeMinute, type TapeSnapshot } from '@/lib/orderFlow';
 import type { FlowStock, MarketFlow } from '../market-flow/marketFlowModel';
 import { deskCsv } from './deskCsv';
 import { deskInAddress, deskLink } from './deskLink';
@@ -173,7 +173,7 @@ describe('the flow desk', () => {
     expect(head).toHaveTextContent('+14');
     expect(head).toHaveTextContent('+28.0%');
     expect(screen.getByRole('region', { name: 'Order book' })).toHaveTextContent('50%');
-    expect(within(screen.getByRole('region', { name: 'Tape and events' })).getAllByRole('listitem')).toHaveLength(5);
+    expect(within(screen.getByRole('region', { name: 'Tape, events, alerts and practice' })).getAllByRole('listitem')).toHaveLength(5);
     await frame();
     // The footprint's own figures reach the canvas.
     expect(words).toContain('30');
@@ -241,5 +241,96 @@ describe('the flow desk', () => {
     begin();
     fireEvent.click(screen.getByRole('button', { name: 'How to read the flow desk' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Stacked imbalance');
+  });
+
+  /** Answers each route by its address; the trades are the snapshot's own. */
+  const routes = (more: Record<string, unknown> = {}) => vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const path = String(url).split('?')[0];
+    const body = path.endsWith('/trades') ? { schema: 1, symbol: 'ACME', session: '2026-12-23', seq: PRINTS.length, ...packTrades(PRINTS) }
+      : path.endsWith('/before') ? { schema: 1, symbol: 'ACME', session: '2026-12-22', kind: 'modelled', high: 102, low: 98, close: 100, poc: 100, vah: 101, val: 99 }
+        : path.endsWith('/scan') ? { schema: 1, session: '2026-12-23', at: at(5), pending: 0, events: [{ s: 'OTHER', kind: 'absorbed', at: at(0), price: 55, tone: 1, title: 'Sellers absorbed', detail: 'four lots' }, { s: 'ACME', kind: 'block', at: at(0), price: 100, tone: -1, title: 'Large sell', detail: 'big' }] }
+          : { schema: 1, session: '2026-12-23', at: at(8), pending: 0, totals: [{ ...total('ACME', 320, 180), run: [10, 14], vol: [20, 50] }, { ...total('OTHER', 10, 30), run: [-1, -2], vol: [2, 4] }] };
+    return new Response(JSON.stringify({ ...body, ...more[path] as object }));
+  }));
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+
+  it('closes bars by what traded, and writes yesterday\'s levels on the chart', async () => {
+    routes();
+    render(desk());
+    begin();
+    await settle();
+    fireEvent.change(screen.getByLabelText('What closes a bar'), { target: { value: 'volume' } });
+    expect(within(screen.getByRole('radiogroup', { name: 'Size of a bar' })).getAllByRole('radio')).toHaveLength(3);
+    await frame();
+    expect(words).toContain('Prev. high');
+    begin('estimated', { book: null, depth: [] });
+    expect(within(screen.getByLabelText('What closes a bar')).getAllByRole('option').map(option => option.textContent)).toEqual(['Bars by time', 'Bars by volume', 'Bars by range', 'Bars by delta']);
+  });
+
+  it('fills practice orders from the tape, keeps them over a reload, and sends nothing anywhere', async () => {
+    routes();
+    const view = render(desk());
+    begin();
+    await settle();
+    fireEvent.click(screen.getByRole('radio', { name: 'Practice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Buy' }));
+    const sums = () => view.container.querySelector('.mf-practice__sums')!;
+    expect(sums()).toHaveTextContent('Long 1 lotat 100.00');
+    fireEvent.click(screen.getByRole('button', { name: /^Sell at 101/ }));
+    const lists = () => view.container.querySelector('.mf-practice__lists')!;
+    expect(lists()).toHaveTextContent('Sell1 lot101.005 ahead');
+    // Fifty wait there before it, then it fills.
+    FakeSource.last!.send('trades', { at: at(8, 500), from: 5, prints: [[at(8, 400), 101, 60, 1]] });
+    await waitFor(() => expect(sums()).toHaveTextContent('None'));
+    expect(sums()).toHaveTextContent('+₹10');
+    expect(lists()).toHaveTextContent('Filled');
+    view.unmount();
+    render(desk());
+    begin('modelled', { at: at(8, 900), seq: 6 });
+    await settle();
+    expect(screen.getByRole('group', { name: 'Orders and fills' })).toHaveTextContent('101.00');
+    for (const [url, init] of vi.mocked(fetch).mock.calls) { expect(String(url)).toMatch(/^\/api\/flow/); expect((init as RequestInit | undefined)?.method ?? 'GET').toBe('GET'); }
+  });
+
+  it('has no practice where nothing could fill an order', async () => {
+    routes();
+    render(desk());
+    begin('estimated', { book: null, depth: [] });
+    fireEvent.click(screen.getByRole('radio', { name: 'Practice' }));
+    expect(screen.getByText(/candles, not trades/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Buy' })).toBeDisabled();
+  });
+
+  it('keeps a price line for the name and tells when price crosses it', async () => {
+    routes();
+    render(desk());
+    begin();
+    await settle();
+    fireEvent.click(screen.getByRole('radio', { name: 'Alerts' }));
+    fireEvent.change(screen.getByLabelText('Price lines'), { target: { value: '103' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(JSON.parse(localStorage.getItem('orderFlow:deskLines:v1')!)).toEqual({ ACME: [103] });
+    FakeSource.last!.send('trades', { at: at(8, 500), from: 5, prints: [[at(8, 400), 104, 10, 1]] });
+    await waitFor(() => expect(screen.getAllByText('ACME: Price rose to 103.00').length).toBeGreaterThan(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the line at 103.00' }));
+    expect(JSON.parse(localStorage.getItem('orderFlow:deskLines:v1')!)).toEqual({});
+  });
+
+  it('shows the market as a heat map and as a list of moments, and opens the name at one', async () => {
+    routes();
+    const onSymbol = vi.fn();
+    render(desk({ onSymbol }));
+    begin();
+    fireEvent.click(screen.getByRole('radio', { name: 'Market' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Heat map' }));
+    await settle();
+    expect(screen.getByRole('button', { name: /ACME.*day/i })).toHaveTextContent('+28.0%');
+    fireEvent.click(screen.getByRole('radio', { name: 'Scanner' }));
+    await settle();
+    const list = screen.getByRole('list', { name: 'Moments, newest first' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Absorption 1' }));
+    fireEvent.click(within(list).getByRole('button', { name: /OTHER/ , description: '' }));
+    expect(onSymbol).toHaveBeenCalledWith('OTHER');
   });
 });

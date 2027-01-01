@@ -1,4 +1,6 @@
 import type { FlowBar, StackedZone } from './bars';
+import type { Refill, Wall } from './liquidity';
+import type { Sweep } from './trades';
 
 /**
  * Moments in the order flow, read from finished bars by fixed rules. They say
@@ -9,8 +11,15 @@ import type { FlowBar, StackedZone } from './bars';
  *   stacked     imbalances in three or more neighbouring rows
  *   spent       a new extreme of the day on hardly any trade, and price turned back from it
  *   flipped     buys less sells since the open changed sides
+ *
+ * and, where single trades and the book's history are to be had (bookEvents):
+ *
+ *   swept       one side took every price it met, within moments
+ *   refilled    far more traded at a price than the book showed, and it held
+ *   pulled      a large order left the book before price came to it
+ *   eaten       price traded through a large order
  */
-export type DeskEventKind = 'absorbed' | 'diverged' | 'stacked' | 'spent' | 'flipped';
+export type DeskEventKind = 'absorbed' | 'diverged' | 'stacked' | 'spent' | 'flipped' | 'swept' | 'refilled' | 'pulled' | 'eaten';
 export interface DeskEvent {
   id: string;
   kind: DeskEventKind;
@@ -24,9 +33,11 @@ export interface DeskEvent {
   /** A divergence's two swings, for the line between them. */
   from?: { at: number; price: number; cvd: number };
   cvd?: number;
+  /** It happened at this very moment, not somewhere in the five minutes from `at`. */
+  exact?: boolean;
 }
 
-export const EVENT_LABEL: Record<DeskEventKind, string> = { absorbed: 'Absorption', diverged: 'Divergence', stacked: 'Stacked', spent: 'Exhaustion', flipped: 'Delta flip' };
+export const EVENT_LABEL: Record<DeskEventKind, string> = { absorbed: 'Absorption', diverged: 'Divergence', stacked: 'Stacked', spent: 'Exhaustion', flipped: 'Delta flip', swept: 'Sweep', refilled: 'Hidden size', pulled: 'Order pulled', eaten: 'Order filled' };
 
 const median = (values: number[]) => { if (!values.length) return 0; const sorted = [...values].sort((a, b) => a - b); return sorted[sorted.length >> 1]; };
 /** Bars either side that a swing must stand clear of. */
@@ -100,5 +111,40 @@ export function deskEvents(bars: readonly FlowBar[], zones: readonly StackedZone
       detail: `${zone.rows} rows in a row from ${price(zone.low)} to ${price(zone.high)}${zone.goneAt ? '; traded through since' : ''}`,
     });
   }
-  return out.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+  return newestFirst(out);
 }
+
+/** How many of the day's largest pulled and filled orders are told of. */
+const WALLS_TOLD = 16;
+/** Moments that only single trades, or the book through time, can show. */
+export function bookEvents(sweeps: readonly Sweep[], refills: readonly Refill[], walls: readonly Wall[], lots: (units: number) => string, price: (value: number) => string): DeskEvent[] {
+  const out: DeskEvent[] = [];
+  for (const sweep of sweeps) {
+    const bought = sweep.side > 0;
+    out.push({
+      id: `swept|${sweep.at}`, kind: 'swept', at: sweep.at, exact: true, price: sweep.to, tone: sweep.side, title: bought ? 'Buyers swept the offers' : 'Sellers swept the bids',
+      detail: `${lots(sweep.units)} lots from ${price(sweep.from)} to ${price(sweep.to)} in ${Math.max(0.1, (sweep.end - sweep.at) / 1000).toFixed(1)} s`,
+    });
+  }
+  for (const refill of refills) {
+    const buyer = refill.side > 0;
+    out.push({
+      id: `refilled|${refill.at}|${refill.side}`, kind: 'refilled', at: refill.at + 30_000, exact: true, price: refill.price, tone: refill.side, title: buyer ? 'Hidden buyer' : 'Hidden seller',
+      detail: `${lots(refill.traded)} lots ${buyer ? 'sold into' : 'bought from'} ${price(refill.price)}, where the book never showed more than ${lots(refill.shown)}; the price held`,
+    });
+  }
+  const ended = walls.filter(wall => wall.end === 'pulled' || wall.end === 'eaten').sort((a, b) => b.units - a.units).slice(0, WALLS_TOLD);
+  for (const wall of ended) {
+    const buyer = wall.side > 0;
+    const pulled = wall.end === 'pulled';
+    out.push({
+      id: `${wall.end}|${wall.from}|${wall.row}`, kind: pulled ? 'pulled' : 'eaten', at: wall.to, exact: true, price: wall.price,
+      // Support gone leans to sellers, whether it was taken away or used up.
+      tone: buyer ? -1 : 1, title: `Large ${buyer ? 'bid' : 'offer'} ${pulled ? 'pulled' : 'filled'}`,
+      detail: `${lots(wall.units)} lots stood at ${price(wall.price)} for ${minutesText(wall.to - wall.from)}${pulled ? ' and left before price came' : ', then price traded through'}`,
+    });
+  }
+  return out;
+}
+const minutesText = (ms: number) => { const minutes = Math.round(ms / 60_000); return minutes < 2 ? 'a minute' : minutes < 90 ? `${minutes} minutes` : `${(minutes / 60).toFixed(1)} hours`; };
+export const newestFirst = (events: DeskEvent[]) => events.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));

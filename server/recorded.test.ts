@@ -19,7 +19,7 @@ beforeAll(() => {
   fs.writeFileSync(path.join(dir, `${DATE}.json.gz`), gzipSync(JSON.stringify(day)));
   process.env.MF_RECORDED_DIR = dir;
 });
-afterAll(() => { delete process.env.MF_RECORDED_DIR; fs.rmSync(dir, { recursive: true, force: true }); });
+afterAll(() => { delete process.env.MF_RECORDED_DIR; delete process.env.MF_RECORDED_DATE; fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe('the recorded provider', () => {
   it('replays the recorded day on a session clock, naming it', async () => {
@@ -60,5 +60,18 @@ describe('the recorded provider', () => {
     } finally {
       delete process.env.MF_RECORDED_DATE;
     }
+  });
+
+  it('reads the session before it for its levels, unless that was another month', async () => {
+    const write = (date: string, expiry: string) => fs.writeFileSync(path.join(dir, `${date}.json.gz`), gzipSync(JSON.stringify({ schema: 1, date, chains: {}, futures: { RELIANCE: [{ date: expiry, prevOi: 1, candles: [{ at: Date.parse(`${date}T09:15:00+05:30`), close: 990, oi: 1 }] }] } })));
+    write('2026-10-28', '2026-10-27');
+    write('2026-10-29', '2026-11-24');
+    process.env.MF_RECORDED_DATE = DATE;
+    const recorded = createRecordedProvider() as unknown as { init(): Promise<void>; tapePath(u: unknown, date: string): Promise<{ candles: unknown[] } | null> };
+    await recorded.init();
+    expect((await recorded.tapePath(reliance, DATE))!.candles).toHaveLength(375);
+    expect((await recorded.tapePath(reliance, '2026-10-29'))!.candles).toHaveLength(1);
+    expect(await recorded.tapePath(reliance, '2026-10-28')).toBeNull();
+    expect(await recorded.tapePath(reliance, '2026-10-27')).toBeNull();
   });
 });
