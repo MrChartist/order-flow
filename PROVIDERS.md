@@ -29,7 +29,7 @@ The full list of settings is in the README, under [Connect any API](README.md#co
 | `init()` *(optional)* | once at start | Load instrument lists, check credentials. Throw with a clear message if something is missing. |
 | `expiries(u)` | once per session per underlying | Live option expiries, ascending `YYYY-MM-DD`. |
 | `optionChain(u, expiry)` | every minute per underlying | `{ expiry, at, spot, prevClose, atm, strikes: [{ strike, call, put }] }`. Each leg: `ltp, prevClose, oi, prevOi, volume, prevVolume, avgPrice, iv, bid, ask, bidQty, askQty, dayHigh, dayLow, lastTradeAt, delta` (unknown → `null`). |
-| `futures(u, session)` | every 1–2 minutes per underlying | Up to three futures months, nearest first: `{ date, prevClose, prevOi, candles: [{ at, close, oi }] }`. Add `open, high, low, volume` if you have them: the full chart, VWAP and volume signals need them. `at` is the candle **start**, epoch ms, ascending; 09:15 is the first minute. |
+| `futures(u, session)` | every 1–2 minutes per underlying | Up to three futures months, nearest first: `{ date, prevClose, prevOi, candles: [{ at, close, oi }] }`. Add `open, high, low, volume` if you have them: the full chart, VWAP, volume signals and the Flow desk need them. `at` is the candle **start**, epoch ms, ascending; 09:15 is the first minute. |
 
 Units: prices in **rupees** (not paise), open interest and volume in **units** (shares, not lots), times in **epoch milliseconds**, dates as IST `YYYY-MM-DD`. `u` is a row of `public/underlyings.json`: `{ symbol, name, kind: 'index'|'stock', exch: 'NSE'|'BSE', lot, sector }`.
 
@@ -82,4 +82,6 @@ Paste this into Claude Code, Cursor, Copilot or any coding assistant, in this re
 - On demand: `futures` for `/api/futures/<SYMBOL>`, kept for a minute.
 - `beforeBuild()` *(optional)*: called before each minute's build. Read quotes in batches here and answer `optionChain` from memory.
 - `live()` and `health()` *(optional)*: for a source that streams. `live()` returns the latest reading of every future, twice a second; the server sends on those that moved. See the end of `dhan.mjs`.
+- `tape(sink)` and `focus(u)` *(optional)*: for a source that sees trades. `tape` is called once, before `init`, with a sink: tell it when a session begins (`sink.session(date)`), then give it each near future's trades (`sink.print(symbol, at, price, units, side)`, side 1 at the ask, −1 at the bid) and order books (`sink.book(symbol, { at, bids, asks })`), and the Flow desk shows real order flow. `focus` is called while a page has a name open: a chance to ask for a deeper book. Without them the desk estimates from candles with `volume`. See the end of `dhan.mjs`.
+- `tapePath(u, session)` *(optional)*: for replays only. The future's whole session, so trades can be modelled between its closes.
 - `now()` *(optional)*: the provider's clock. Only the demo overrides it, to replay a session outside market hours.

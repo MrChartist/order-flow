@@ -18,7 +18,7 @@ Bulls rise above the zero line, bears fall below it, and every name runs on its 
 ![No keys needed](https://img.shields.io/badge/keys-none%20needed-000000.svg)
 ![232 underlyings](https://img.shields.io/badge/F%26O%20underlyings-232-22A34A.svg)
 
-**[Quick start](#quick-start)** · **[What's new](#whats-new)** · **[What you get](#what-you-get)** · **[Real NSE data](#the-nse-archive-real-sessions-with-no-keys)** · **[Connect any API](#connect-any-api)** · **[Guide on mrchartist.com](https://mrchartist.com/open-source/order-flow)**
+**[Quick start](#quick-start)** · **[What's new](#whats-new)** · **[What you get](#what-you-get)** · **[The Flow desk](#the-flow-desk)** · **[Real NSE data](#the-nse-archive-real-sessions-with-no-keys)** · **[Connect any API](#connect-any-api)** · **[Guide on mrchartist.com](https://mrchartist.com/open-source/order-flow)**
 
 </div>
 
@@ -44,6 +44,7 @@ An option chain shows you one stock. A heatmap shows you a colour. **Order Flow 
 - **Where option writers stand.** Open interest by strike gives each name its support, its resistance and the zone where fresh positions were added.
 - **A reason for every rank.** Pin any stock and see five checks of conviction: positions opened with the move, spot agrees, the last hour agrees, option writers lean the same way, the sector agrees.
 - **Real data, no keys, any hour.** Build a session from NSE's own archive in one command, replay two recorded days, or run the simulated market. Plug in your own feed when you are ready.
+- **Order flow in full.** The [Flow desk](#the-flow-desk) opens any name up: footprint, running delta, depth map, volume and market profile, large trades, absorption, gamma by strike, the order book and the tape.
 - **Live, tick by tick.** With your Dhan account the board moves as trades happen, not once a minute.
 - **Nothing missed.** The radar lists every open-interest surge, fast move, volume burst and broken level as it happens; the time machine takes the whole board back to any minute of the day.
 - **Yours, on your computer.** A private server that only your machine can reach, an open codebase you can read, change and extend.
@@ -71,6 +72,12 @@ Open **http://127.0.0.1:5195**. That is it: no account, no keys, no broker. Requ
 
 ## What's new
 
+January 2027:
+
+- **The [Flow desk](#the-flow-desk):** the order-flow tools of the professional platforms for every F&O name, in six charts, with the order book and the tape beside them. On its own page too (`?desk=RELIANCE`).
+- **The `http` provider keeps open, high, low and volume.** They were dropped before, so VWAP, volume signals and order flow had nothing to work from.
+- **Priced-in move and ATM IV in a replay** are read at the price the closing premiums were set at, not at the replay's moving spot.
+
 December 2026:
 
 - **Live with Dhan.** Every future ticks over one WebSocket; the page updates twice a second.
@@ -94,6 +101,12 @@ December 2026:
     <td width="50%" valign="top">
       <h3>A stock in full</h3>
       Click any tile for the short reading, then <b>Full chart</b>: the Chartist Lite workspace (indicators, order blocks, drawing tools, alerts) with VWAP, volume, open interest and buys less sells, the put and call walls, max pain, PCR, the priced-in move and the option ladder.
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <h3>The Flow desk</h3>
+      One name's order flow in full: what was bought and sold at every price inside each bar, the order book through time, where volume and time gathered, large trades as they print, and what option positions may do to the price. <a href="#the-flow-desk">Every tool on it</a>.
     </td>
   </tr>
   <tr>
@@ -144,6 +157,67 @@ December 2026:
     <td width="50%"><img src="docs/order-flow-radar.webp" alt="The radar: breadth through the day, and what happened, newest first"></td>
   </tr>
 </table>
+
+## The Flow desk
+
+![The Flow desk: a footprint of NIFTY, with the session's profile, the running delta, the order book and the tape](docs/flow-desk-footprint.webp)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/flow-desk-candles.webp" alt="Candles with large trades, absorption and divergence over volume, delta and running delta"></td>
+    <td width="50%"><img src="docs/flow-desk-depth.webp" alt="The depth map: the order book through time, with the price and large trades over it"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/flow-desk-profile.webp" alt="Market profile letters, volume by side and delta by price"></td>
+    <td width="50%"><img src="docs/flow-desk-strikes.webp" alt="Open interest, net gamma and implied volatility by strike"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/flow-desk-market.webp" alt="The market map: every name by price change against delta, with the most bought, the most sold and those that moved against their trades"></td>
+  </tr>
+</table>
+
+<sub>The NSE archive session of Friday 6 Nov 2026. Each future's open, high, low and close and the option figures are the exchange's; the path between them is rebuilt, and the trades and the order book are <b>modelled</b>, and the desk says so on the chart: see <a href="#what-the-numbers-are-made-of">what the numbers are made of</a>.</sub>
+
+Open it from the **Flow desk** tab, from a stock's detail, or as its own page with `?desk=RELIANCE`. **Layers** turns each tool on and off, sets the height of the rows, and offers blue and orange for the two sides in place of green and red. The question mark explains every tool in a sentence. The time line takes the whole desk back to any minute, and the arrow saves what is shown as CSV.
+
+### Every tool on it
+
+| Tool | What it shows | Where |
+|---|---|---|
+| **Footprint** | Lots sold at the bid and bought at the ask at every price inside each bar; or their delta; or the volume | Footprint |
+| **Imbalance** | A price where one side traded 3 times the other, read on the diagonal (2 to 5 times, your choice) | Footprint |
+| **Stacked imbalance** | Three or more of them in a row: a zone, drawn until price trades through it | Footprint, Candles |
+| **Unfinished auction** | Both sides still trading at a bar's very high or low | Footprint |
+| **Figures for each bar** | Delta, delta %, the most and least it reached, volume, open interest change | under the chart |
+| **Delta, running delta (CVD)** | Bought less sold, bar by bar and since the open | under the chart |
+| **Speed of the tape** | Trades a minute against the usual | under the chart, Tape |
+| **Large trades** | Bubbles sized by lots; a solid ring bought, a broken ring sold | Candles, Depth map |
+| **Absorption, exhaustion, divergence** | One side pushing with no result; a new extreme on hardly any trade; price and running delta parting | Candles, Events |
+| **Depth map** | The order book through time: what waited at each price, and for how long | Depth map |
+| **Order book ladder** | What waits at each price now, with what traded there in the last five minutes | beside the chart |
+| **Tape** | Every trade, with size filters | beside the chart |
+| **Volume profile** | Volume by price and side, over the session or what is on screen; heavy and thin prices | Profile, and beside the charts |
+| **POC and value area** | The most traded price, and the prices holding 70% of the volume | every chart |
+| **Market profile (TPO)** | A letter for each half hour a price was visited; first hour, single prints, poor highs and lows | Profile |
+| **Delta by price** | Who was ahead at each price | Profile |
+| **VWAP and its bands** | The average traded price, with one and two deviations | Footprint, Candles |
+| **Option walls, gamma flip** | The strikes with the most open interest, and the price where hedging turns from calming moves to feeding them | every chart, Strikes |
+| **Net gamma, IV by strike** | What hedgers must trade for a 1% move, and the volatility smile | Strikes |
+| **Market map** | Every name by price change against delta: who moved, and whether the trades agreed | Market |
+
+### What the numbers are made of
+
+Order flow needs every trade and the order book. Few sources give them, so the desk always says which of these it is showing:
+
+| Badge | Sources | Trades | Order book |
+|---|---|---|---|
+| **Live trades** | Dhan | Real, each set against the bid and ask that stood. The feed sends a few updates a second, so trades between two updates count as one | Five levels; 20 for NSE names open on the desk with `DHAN_DEPTH=20` |
+| **Estimated** | API Bridge, Upstox, any JSON API that gives volume | Each minute's real volume, split into bought and sold by how far price moved in it. No tape, imbalances or large trades: a candle cannot show them | none |
+| **Modelled trades** | Demo, recorded, archive | Simulated to fit the session's prices, never looking ahead of the clock | Simulated |
+
+Use a modelled session to learn the tools, **not to judge that day**: the prices are the session's own (simulated in the demo), the trades inside them are not.
+
+Gamma takes dealers to be long the calls and short the puts. That is the usual convention, and an assumption: nobody publishes who holds what.
 
 ## How it works
 
@@ -205,7 +279,7 @@ Pick how far you want to go. Each step stands on its own.
 | **Big cards** | The same names in full: the move, the futures price, conviction (how many checks hold), support, resistance and the zone where open interest was added, with 5-minute candles. |
 | **Hover / click** | Hover any tile, card or line to light its path and open its detail; click to pin it. |
 | **Nifty 50 / All F&O** | The universe: the NIFTY 50 constituents (`src/features/market-flow/nifty50.ts`) or all 232 F&O underlyings. Remembered per browser. |
-| **Board / Screener / Options / Radar** | Four views of the same market. Screener is the board as a table. Radar has the market's breadth through the day (click it to go to that minute) and the moments; its number is what happened in the last 15 minutes. |
+| **Board / Flow desk / Screener / Options / Radar** | Five views of the same market. [Flow desk](#the-flow-desk) is one name's order flow in full. Screener is the board as a table. Radar has the market's breadth through the day (click it to go to that minute) and the moments; its number is what happened in the last 15 minutes. |
 | **Options** | Every contract traded today in each name's nearest expiry. **Unusual** traded at least 5 times yesterday's open interest and ₹1 crore of premium; **Opened** and **Closed** rank by the money in new and closed positions. **Likely** is read from price and open interest together (price up on new calls: calls bought; price down: calls written): an inference, not a record of who traded. |
 | **Day / 1h / 15m** | The window every move and build-up is measured over. |
 | **Search** | `Ctrl K`, `⌘K` or `/`: type a few letters, Enter opens the full detail. |
@@ -281,7 +355,8 @@ npm run build && npm start      # http://127.0.0.1:8787
 - **Live.** Every future streams over one WebSocket and the page is updated twice a second. If the socket is refused, quotes are read every couple of seconds instead, and the status line says so. Dhan allows few sockets per account: other tools using yours may push this one out.
 - **First start.** The board is up in a few seconds. The day's earlier minutes take three to five minutes to fill in. They are kept on disk: a restart shows them at once and checks them in the background.
 - **Options.** Strikes near the money, and those with heavy open interest, are read every minute; the far ones take turns.
-- **Buys and sells.** Counted from the live trades since the server started. Dhan has no history of them, so start the server before 09:15 to have the whole day.
+- **Buys and sells.** Counted from the live trades since the server started, and kept on disk for a restart. Dhan has no history of them, so start the server before 09:15 to have the whole day; the Flow desk estimates the minutes it missed from their candles.
+- **The order book.** Five levels for every future. `DHAN_DEPTH=20` adds Dhan's 20-level feed for the NSE names open on the Flow desk, over one more connection. The Flow desk's trades, book and 20-level feed follow Dhan's published packet layout and are tested against it, but have not yet run on a live account.
 - **The token lasts a day.** When it runs out the page tells you; paste a new one into `.env` and it is picked up within half a minute, no restart.
 - **Market data only.** Nothing here can place an order or read your funds.
 
@@ -350,6 +425,7 @@ Copy `.env.example` to `.env`.
 | `MF_DATA_DIR` | `server/data` | Server: today's minute snapshots, for the 15m and 1h windows |
 | `DHAN_CLIENT_ID`, `DHAN_ACCESS_TOKEN` | | Dhan provider |
 | `DHAN_FEED` | `on` | Dhan provider: `off` reads quotes instead of the live socket |
+| `DHAN_DEPTH` | `5` | Dhan provider: `20` for twenty book levels of the NSE names open on the Flow desk |
 | `MCB_URL`, `MCB_API_KEY` | `http://127.0.0.1:4300` | API Bridge provider |
 | `UPSTOX_ACCESS_TOKEN` | | Upstox provider |
 | `VITE_API_BASE` | same origin | Page: only when the page is hosted apart from the server |
@@ -366,6 +442,9 @@ All responses are JSON. The page uses these; so can anything else.
 | `GET /api/futures?since=<version>` | Every underlying's futures in one packed file (`unpackSeries` in `src/lib/futuresSeries.ts` reads it); with `since`, only what changed after that version. |
 | `GET /api/stream` | Server-sent events: `ticks` (live prices, only what moved), `market` (a new market file is ready), `feed` (state of the live connection). |
 | `GET /api/futures/<SYMBOL>?session=YYYY-MM-DD` | `{ symbol, session, months: [{ date, prevClose, prevOi, candles: [{ at, close, oi }] }] }`, nearest month first. |
+| `GET /api/flow?until=<ms>` | Every underlying's units bought and sold: the day, the last hour, the last 15 minutes, the largest trades; with `until`, as it stood then. |
+| `GET /api/flow/<SYMBOL>` | Its tape for the session: volume by price and side each minute, the order book and its history, the largest and latest trades, and `kind`: `trades`, `estimated`, `modelled` or `none`. |
+| `GET /api/flow/<SYMBOL>/stream` | Server-sent events: `tape` (the same, once), then `trades` (each new trade and the book). |
 
 ## Security
 
@@ -398,6 +477,7 @@ server/
   index.mjs              the server: collector, API routes, static hosting
   futuresBoard.mjs       all futures in one file, then only the changes
   marketFile.mjs         chains → the market file the page reads
+  flow/                  the tape: trades and book folded by minute and price, and the model for replays
   checkProvider.mjs      npm run check:provider
   providers/
     types.mjs            the provider contract
@@ -411,9 +491,11 @@ server/
     template.mjs         start here for another broker
 src/
   features/market-flow/  the board: page, diagram, tiles, cards, model, feed
+  features/flow-desk/    the Flow desk: footprint, depth map, profiles, strikes, market map
   features/options-scanner/  the market-file model and futures maths it builds on
   vendor/lite-charts/    Chartist Lite, the chart in the detail (Apache-2.0)
   lib/marketSession.ts   NSE/BSE sessions and holidays, shared with the server
+  lib/orderFlow.ts       the tape's shapes and sums, shared with the server
 public/
   underlyings.json       the F&O universe: symbol, lot, kind, sector
   brand/underlyings/     company logos (see below)

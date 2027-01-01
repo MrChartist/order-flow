@@ -122,10 +122,14 @@ export function normaliseFutures(json) {
       prevClose: numOr(month.prevClose ?? month.prev_close, null),
       prevOi: numOr(month.prevOi ?? month.prev_oi, null),
       candles: (month.candles ?? [])
-        .map(c => (Array.isArray(c)
-          // [time, close, oi] or OHLC rows [time, open, high, low, close, volume, oi]
-          ? { at: toMs(c[0]), close: numOr(c.length >= 5 ? c[4] : c[1], NaN), oi: numOr(c.length >= 7 ? c[6] : c[2], 0) }
-          : { at: toMs(c.at ?? c.time ?? c.timestamp), close: numOr(c.close, NaN), oi: numOr(c.oi, 0) }))
+        // [time, close, oi] or OHLC rows [time, open, high, low, close, volume, oi]
+        .map(c => (!Array.isArray(c) ? { ...c, at: c.at ?? c.time ?? c.timestamp } : c.length >= 5 ? { at: c[0], open: c[1], high: c[2], low: c[3], close: c[4], volume: c[5], oi: c[6] } : { at: c[0], close: c[1], oi: c[2] }))
+        .map(c => {
+          const candle = { at: toMs(c.at), close: numOr(c.close, NaN), oi: numOr(c.oi, 0) };
+          // The full chart, VWAP and the flow desk need these; an API without them still gives the board.
+          for (const key of ['open', 'high', 'low', 'volume', 'buy', 'sell']) { const value = c[key] === '' ? null : numOr(c[key], null); if (value != null) candle[key] = value; }
+          return candle;
+        })
         .filter(c => c.at != null && Number.isFinite(c.close))
         .sort((a, b) => a.at - b.at),
     }))

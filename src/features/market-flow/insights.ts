@@ -42,6 +42,20 @@ export function maxPainOf(series: Pick<ContractSeries, 'quotes'>): number | null
   return strikes.reduce((best, strike) => ((pay.get(strike) ?? Infinity) < (pay.get(best) ?? Infinity) ? strike : best), strikes[0]);
 }
 
+/**
+ * The price the premiums themselves were set against: strike + call − put, the
+ * same at every strike (put-call parity), read where the two are closest. Live
+ * it is the forward, a little off spot. In a replay, whose premiums are the
+ * closing ones while spot moves through the day, it is where spot closed, and
+ * measuring them against any other price makes volatility out of the gap.
+ */
+export function premiumLevel(pairs: Iterable<{ strike: number; call: number; put: number }>, spot: number): number {
+  const close = [...pairs].filter(pair => pair.call > 0 && pair.put > 0 && Math.abs(pair.strike / spot - 1) <= 0.1)
+    .sort((a, b) => Math.abs(a.call - a.put) - Math.abs(b.call - b.put)).slice(0, 3).map(pair => pair.strike + pair.call - pair.put).sort((a, b) => a - b);
+  // The middle of three: one stale premium does not move it.
+  return close[close.length >> 1] ?? spot;
+}
+
 export function optionInsight(series: ContractSeries): OptionInsight {
   const held = cache.get(series);
   if (held) return held;
@@ -58,9 +72,10 @@ export function optionInsight(series: ContractSeries): OptionInsight {
     if (quote.side === 'CE') { if (!callAdded || units > callAdded.units) callAdded = { strike: quote.strike, units }; }
     else if (!putAdded || units > putAdded.units) putAdded = { strike: quote.strike, units };
   }
-  for (const [strike, leg] of legs) if (leg.CE && leg.PE && (nearest == null || Math.abs(strike - series.spot) < Math.abs(nearest - series.spot))) nearest = strike;
-  // A pair far from spot is mostly intrinsic value, not a price for the move.
-  const pair = nearest != null && Math.abs(nearest / series.spot - 1) <= 0.03 ? legs.get(nearest)! : null;
+  const level = premiumLevel([...legs].map(([strike, leg]) => ({ strike, call: leg.CE ?? 0, put: leg.PE ?? 0 })), series.spot);
+  for (const [strike, leg] of legs) if (leg.CE && leg.PE && (nearest == null || Math.abs(strike - level) < Math.abs(nearest - level))) nearest = strike;
+  // A pair far from the money is mostly intrinsic value, not a price for the move.
+  const pair = nearest != null && Math.abs(nearest / level - 1) <= 0.03 ? legs.get(nearest)! : null;
   const straddle = pair ? pair.CE! + pair.PE! : null;
   const years = (Date.parse(`${series.expiry}T15:30:00+05:30`) - series.at) / YEAR_MS;
   const expectedMovePct = straddle == null ? null : (straddle / series.spot) * 100;

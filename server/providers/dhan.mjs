@@ -19,6 +19,9 @@
  *   - The previous close and previous open interest of every contract: the
  *     exchanges' own F&O bhavcopy for the session before, one download. Its
  *     contract ids are Dhan's security ids.
+ *   - The tape (server/flow): each near future's traded volume as it changes,
+ *     with its price and side, and five levels of its book, from the same feed.
+ *     Twenty levels for the names someone has open with DHAN_DEPTH=20 (NSE).
  *   - Earlier minutes of the session: 1-minute charts, read in the background
  *     at start (near months first) and kept on disk for a restart.
  *
@@ -28,10 +31,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { gunzipSync, gzip, gzipSync } from 'node:zlib';
 import { previousSession } from '../../scripts/fetch-nse-archive.mjs';
 import { getLatestTradingSessionDate, isMarketSessionTime, marketSessionBounds } from '../../src/lib/marketSession.ts';
-import { aggressor, createDhanFeed, MODE, SEGMENT } from './dhanFeed.mjs';
+import { aggressor, createDepthFeed, createDhanFeed, MODE, SEGMENT } from './dhanFeed.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const API = 'https://api.dhan.co/v2';
@@ -212,6 +215,16 @@ export function createDhanProvider(universe) {
   /** Future id → { candles, read, buy, sell, side, symbol, month }. */
   const minutes = new Map();
   const futureById = new Map();
+  /** Near future's `segment:id` → its symbol: the contracts whose trades and book go to the tape. */
+  const nearById = new Map();
+  /** Where trades and books go (server/flow/desk.mjs). */
+  let sink = null;
+  let depthFeed = null;
+  /** When anything was last heard, and the end of the last silence: volume that piled up over one is not a trade. */
+  let heardAt = 0;
+  let silentUntil = 0;
+  /** `segment:id` → when its twenty levels last came: the feed's own five wait while they do. */
+  const deepAt = new Map();
   /** Option `segment:id` → epoch ms last refreshed. */
   const readAt = new Map();
   let feed = null;
@@ -290,14 +303,19 @@ export function createDhanProvider(universe) {
     candle.low = Math.min(candle.low, next.ltp);
     candle.volume += traded;
     if (next.oi > 0) candle.oi = next.oi;
+    const symbol = traded && sink && held.at >= silentUntil ? nearById.get(keyOf(future.segment, future.id)) : null;
+    if (symbol) sink.print(symbol, now, next.ltp, traded, side);
     if (traded && side) {
       candle.buy ??= 0; candle.sell ??= 0;
       if (side > 0) { candle.buy += traded; store.buy += traded; } else { candle.sell += traded; store.sell += traded; }
     }
   }
 
-  function take(segment, id, reading, now = Date.now()) {
+  function take(segment, id, { bids, asks, ...reading }, now = Date.now()) {
     const key = keyOf(segment, id);
+    if (now - heardAt > 20_000) silentUntil = now;
+    heardAt = now;
+    if (bids && now >= bounds.open && now < bounds.close && (bids.length || asks.length) && sink && nearById.has(key) && now - (deepAt.get(key) ?? 0) > 5_000) sink.book(nearById.get(key), { at: now, bids, asks });
     const held = quotes.get(key);
     const next = { ...held, ...reading, at: now };
     if (reading.oi > 0) next.oi = unwrapOi(reading.oi, held?.oi || before.get(key)?.prevOi || 0);
@@ -306,7 +324,9 @@ export function createDhanProvider(universe) {
     if (future) roll(future, held, next, now);
   }
 
+  const levelsOf = side => (side ?? []).map(level => [level.price, level.quantity, level.orders ?? 0]).filter(level => level[0] > 0 && level[1] > 0);
   const fromQuote = q => ({
+    ...(q.depth ? { bids: levelsOf(q.depth.buy), asks: levelsOf(q.depth.sell) } : {}),
     ltp: q.last_price, oi: q.oi, volume: q.volume, atp: q.average_price, bidQty: q.buy_quantity, askQty: q.sell_quantity,
     bid: q.depth?.buy?.[0]?.price ?? 0, ask: q.depth?.sell?.[0]?.price ?? 0,
     topBid: q.depth?.buy?.[0]?.quantity ?? 0, topAsk: q.depth?.sell?.[0]?.quantity ?? 0,
@@ -391,6 +411,26 @@ export function createDhanProvider(universe) {
       }
     } catch { /* nothing kept for this session */ }
     try { for (const old of fs.readdirSync(dataDir)) if (/^candles-/.test(old) && !old.includes(session)) fs.rmSync(path.join(dataDir, old)); } catch { /* first run */ }
+  }
+
+  /** The tape is kept too: Dhan has no history of who traded, so a restart would lose the day's. */
+  const tapeFile = () => path.join(dataDir, `tape-${session}.json.gz`);
+  let savingTape = false;
+  function saveTape() {
+    if (!sink || savingTape) return;
+    savingTape = true;
+    const file = tapeFile();
+    gzip(JSON.stringify(sink.save()), { level: 1 }, (error, body) => {
+      const done = failure => { savingTape = false; if (failure) log('could not keep the tape:', failure.message); };
+      if (error) return done(error);
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFile(`${file}.tmp`, body, failure => { if (failure) done(failure); else fs.rename(`${file}.tmp`, file, done); });
+    });
+  }
+  function loadTape() {
+    if (!sink) return;
+    try { sink.load(JSON.parse(gunzipSync(fs.readFileSync(tapeFile())).toString('utf8'))); } catch { /* nothing kept for this session */ }
+    try { for (const old of fs.readdirSync(dataDir)) if (/^tape-/.test(old) && !old.includes(session)) fs.rmSync(path.join(dataDir, old)); } catch { /* first run */ }
   }
 
   let backfilling = false;
@@ -479,8 +519,10 @@ export function createDhanProvider(universe) {
     session = date;
     bounds = marketSessionBounds(Date.parse(`${date}T12:00:00+05:30`));
     await loadInstruments(date);
-    futureById.clear(); minutes.clear(); quotes.clear(); readAt.clear();
-    for (const months of Object.values(book.futures)) {
+    futureById.clear(); nearById.clear(); minutes.clear(); quotes.clear(); readAt.clear();
+    sink?.session(date);
+    for (const [symbol, months] of Object.entries(book.futures)) {
+      if (months[0]) nearById.set(keyOf(months[0].segment, months[0].id), symbol);
       for (const future of months) {
         futureById.set(keyOf(future.segment, future.id), future);
         minutes.set(future.id, { candles: [], read: false, buy: 0, sell: 0 });
@@ -490,6 +532,7 @@ export function createDhanProvider(universe) {
     for (const u of universe) if (book.lots[u.symbol] > 0) u.lot = book.lots[u.symbol];
     await loadBefore(date);
     loadCandles();
+    loadTape();
     await readMarket();
     startFeed();
     void backfill();
@@ -517,7 +560,29 @@ export function createDhanProvider(universe) {
       }, 2_000).unref();
       // A refused token is tried again now and then, so a new one in .env is noticed.
       setInterval(() => { if (health.state === 'refused') readMarket().then(() => backfill()).catch(() => {}); }, 30_000).unref();
-      setInterval(() => { if (isMarketSessionTime(Date.now())) saveCandles(); }, 2 * MINUTE).unref();
+      setInterval(() => { if (isMarketSessionTime(Date.now())) { saveCandles(); saveTape(); } }, 2 * MINUTE).unref();
+    },
+
+    /** Trades and books go to `to` as they come. */
+    tape(to) { sink = to; },
+
+    /** Someone has a name open: its book in twenty levels, when asked for in .env. */
+    focus(u) {
+      const near = monthsOf(u.symbol)[0];
+      if (process.env.DHAN_DEPTH !== '20' || near?.segment !== 'NSE_FNO') return;
+      depthFeed ??= createDepthFeed({
+        credentials,
+        onBook: (segment, id, { bids, asks }) => {
+          const key = keyOf(SEGMENT_NAME[segment], id);
+          const symbol = nearById.get(key);
+          const now = Date.now();
+          if (!symbol || !sink || now < bounds.open || now >= bounds.close) return;
+          deepAt.set(key, now);
+          sink.book(symbol, { at: now, bids, asks });
+        },
+        onState: () => log('twenty-level depth: connection closed; five levels from the live feed meanwhile'),
+      });
+      depthFeed.follow(near.segment, near.id);
     },
 
     /** Once before each market file: a new session is opened, and the options are read in batches. */

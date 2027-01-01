@@ -261,6 +261,19 @@ export function createDemoProvider(universe) {
       return { expiry, at: now, spot: round2(spot), prevClose: round2(day.prevClose), atm, strikes };
     },
 
+    /** The near future's whole session, so trades can be modelled between its closes (server/flow/model.mjs). */
+    async tapePath(u, session) {
+      const day = sessionOf(session, universe).get(u.symbol);
+      if (!day) return null;
+      const open = openOf(session);
+      const [date] = monthlies(session, 1, u.exch === 'BSE' ? 4 : 2);
+      const basis = 1 + 0.0004 + Math.max(0, (dayMs(date) - dayMs(session)) / 86_400_000) * 0.00022;
+      return {
+        prevOi: Math.round(day.oiLots) * day.u.lot,
+        candles: Array.from({ length: SESSION_MINUTES }, (_, i) => ({ at: open + i * MINUTE, open: round2(day.path[i] * basis), close: round2(day.path[i + 1] * basis) })),
+      };
+    },
+
     async futures(u, session) {
       const now = demoNow();
       const day = sessionOf(session, universe).get(u.symbol) ?? sessionOf(session, [...universe, bySymbol.get(u.symbol) ?? u]).get(u.symbol);

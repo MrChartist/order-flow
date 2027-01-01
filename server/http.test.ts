@@ -24,7 +24,10 @@ describe('http provider', () => {
     expect(chain.strikes[1].call).toMatchObject({ ltp: 12, oi: 1000, prevOi: null, iv: null, avgPrice: 12 });
     const months = normaliseFutures({ months: [{ expiry: '2026-12-29', candles: [] }, { date: '2026-11-23', prevClose: 10, candles: [[1793936760, 1, 2, 0.5, 1.5, 100, 4000], [1793936700, 1, 2, 0.5, 1.2, 100, 3800]] }] });
     expect(months.map(m => m.date)).toEqual(['2026-11-23', '2026-12-29']);
-    expect(months[0].candles).toEqual([{ at: 1793936700000, close: 1.2, oi: 3800 }, { at: 1793936760000, close: 1.5, oi: 4000 }]);
+    const rest = { open: 1, high: 2, low: 0.5, volume: 100 };
+    expect(months[0].candles).toEqual([{ at: 1793936700000, close: 1.2, oi: 3800, ...rest }, { at: 1793936760000, close: 1.5, oi: 4000, ...rest }]);
+    // An API that gives only closes still works, and nothing is made up for it.
+    expect(normaliseFutures([{ date: '2026-11-23', candles: [[1793936700, 1.2, 3800], { time: 1793936760, close: '1.5', oi: '4000', volume: '' }] }])[0].candles).toEqual([{ at: 1793936700000, close: 1.2, oi: 3800 }, { at: 1793936760000, close: 1.5, oi: 4000 }]);
   });
 
   it('calls the configured routes with the token and reshapes through a map', async () => {

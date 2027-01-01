@@ -9,7 +9,7 @@ vi.mock('@/hooks/useMediaQuery', () => ({
 }));
 const hook = vi.hoisted(() => ({ flow: null as MarketFlow | null, universe: [] as string[], window: '', cut: null as number | null, edge: null as number | null }));
 vi.mock('./useMarketFlow', () => ({
-  useMarketFlow: (universe: Array<{ symbol: string }>, settings: { window: string }, cut: number | null) => (hook.universe = universe.map(item => item.symbol), hook.window = settings.window, hook.cut = cut, { flow: hook.flow, market: hook.flow ? { at: Date.parse('2026-10-09T10:15:00+05:30') } : null, loading: !hook.flow, error: null, provider: null, health: null, connected: false, tickAt: null, signals: [], futuresRead: 0, futuresTotal: 0, session: '2026-10-09', liveEdge: hook.edge, rescan: () => undefined }),
+  useMarketFlow: (universe: Array<{ symbol: string }>, settings: { window: string }, cut: number | null) => (hook.universe = universe.map(item => item.symbol), hook.window = settings.window, hook.cut = cut, { flow: hook.flow, market: hook.flow ? { at: Date.parse('2026-10-09T10:15:00+05:30'), series: [] } : null, loading: !hook.flow, error: null, provider: null, health: null, connected: false, tickAt: null, signals: [], futuresRead: 0, futuresTotal: 0, session: '2026-10-09', liveEdge: hook.edge, rescan: () => undefined }),
 }));
 
 import { MarketFlowPage } from './MarketFlowPage';
@@ -77,6 +77,17 @@ describe('MarketFlowPage', () => {
     page([nifty]);
     expect(hook.window).toBe('1h');
     expect(screen.getByRole('region', { name: 'Screener' })).toBeInTheDocument();
+  });
+
+  it('opens the flow desk, on the name last looked at', async () => {
+    localStorage.setItem('orderFlow:deskSymbol:v1', '"RELIANCE"');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 503 })));
+    page([nifty, reliance]);
+    fireEvent.click(screen.getByRole('radio', { name: 'Flow desk' }));
+    const desk = await screen.findByRole('region', { name: 'Flow desk' }, { timeout: 10_000 });
+    expect(desk).toHaveTextContent('RELIANCE');
+    expect(JSON.parse(localStorage.getItem('orderFlow:view:v1')!)).toBe('desk');
+    vi.unstubAllGlobals();
   });
 
   it('looks back with the time machine and returns to the latest, never remembering the moment', () => {

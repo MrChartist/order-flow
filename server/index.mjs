@@ -7,6 +7,9 @@
  *   GET /api/futures?since=<version>  every underlying's futures in one answer; later, only what changed
  *   GET /api/futures/<SYMBOL>?session=YYYY-MM-DD   its futures months and 1-minute candles
  *   GET /api/stream                  server-sent events: live ticks, and word of each new market or futures file
+ *   GET /api/flow?until=<ms>         every underlying's buys and sells, in totals
+ *   GET /api/flow/<SYMBOL>           its tape: volume by price each minute, the book and its history, the largest trades
+ *   GET /api/flow/<SYMBOL>/stream    the same, then each trade and the book as they change
  *   GET /*                           the built page from dist/ (npm run build)
  *
  * Where the numbers come from is a provider (server/providers): the built-in
@@ -34,10 +37,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzip } from 'node:zlib';
+import { FlowDesk } from './flow/desk.mjs';
 import { FuturesBoard } from './futuresBoard.mjs';
 import { encodeSeries, marketFile } from './marketFile.mjs';
 import { createProvider } from './providers/index.mjs';
 import { encodingFor, Payload, Stream } from './wire.mjs';
+import { packMinute } from '../src/lib/orderFlow.ts';
 import { filterLiveExpiries, getLatestTradingSessionDate, isMarketSessionTime, marketParts } from '../src/lib/marketSession.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,6 +58,8 @@ const WORKERS = 8;
 const FUTURES_KEEP_MS = 60_000;
 /** How often live readings go out to the open pages. */
 const TICK_MS = 500;
+/** How often a name's trades and book go out to the pages that have it open. */
+const TAPE_MS = 400;
 
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
@@ -188,7 +195,8 @@ async function futuresFor(symbol, session) {
 // ── Every future at once, and the stream ────────────────────────────────────
 
 const stream = new Stream();
-const board = new FuturesBoard({ universe, provider, workers: WORKERS });
+const desk = new FlowDesk({ universe, provider, now });
+const board = new FuturesBoard({ universe, provider, workers: WORKERS, onRead: (symbol, months, session) => desk.take(symbol, months, session) });
 const boardPayloads = new Map();
 const currentSession = () => getLatestTradingSessionDate(new Date(now()));
 let boardAskedAt = 0;
@@ -245,6 +253,58 @@ function startTicks() {
     if (moved.length) stream.send('ticks', moved);
   }, TICK_MS).unref();
 }
+
+// ── The tape of one name, to the pages that have it open ────────────────────
+
+const tapes = new Stream({ most: 60 });
+/** symbol → { seq, minute, session, clients } of what its pages have been sent. */
+const watched = new Map();
+
+/** A page opens a name: it gets the whole tape, then shares what follows with the others on it. */
+async function openTape(req, res, u) {
+  const first = await desk.snapshot(u, currentSession());
+  // Gone while the tape was being made: its `close` has passed, so nothing would ever take it off the list.
+  if (res.destroyed) return true;
+  const client = tapes.open(req, res, SECURITY_HEADERS);
+  if (!client) return false;
+  provider.focus?.(u);
+  const held = watched.get(u.symbol) ?? { u, seq: first.seq, last: first.at, session: first.session, clients: new Set() };
+  watched.set(u.symbol, held);
+  held.clients.add(client);
+  res.on('close', () => { held.clients.delete(client); if (!held.clients.size && watched.get(u.symbol) === held) watched.delete(u.symbol); });
+  tapes.send('tape', first, client);
+  return true;
+}
+
+async function sendTape(held) {
+  const { u } = held;
+  const session = currentSession();
+  const at = now();
+  provider.focus?.(u);
+  const tape = await desk.ready(u, session);
+  // A new session, or a replay that started over: the page starts over too.
+  if (session !== held.session || at < held.last - 5_000 || (tape && tape.seq < held.seq)) {
+    const first = await desk.snapshot(u, session);
+    Object.assign(held, { seq: first.seq, last: at, session });
+    for (const client of held.clients) tapes.send('tape', first, client);
+    return;
+  }
+  const minute = Math.floor(at / 60_000);
+  const turned = minute !== Math.floor(held.last / 60_000);
+  const update = { at, from: held.seq, prints: tape?.after(held.seq) ?? [], book: tape?.book ?? null };
+  held.last = at;
+  held.seq = tape?.seq ?? held.seq;
+  // Estimated minutes come with the candles, not as trades.
+  if (turned && desk.style !== 'modelled') update.minutes = desk.minutesOf(u.symbol).filter(item => item.est).slice(-5).map(packMinute);
+  for (const client of held.clients) tapes.send('trades', update, client);
+}
+
+let sendingTapes = false;
+setInterval(() => {
+  if (sendingTapes || !watched.size || !state.ready) return;
+  sendingTapes = true;
+  Promise.allSettled([...watched.values()].map(sendTape)).finally(() => { sendingTapes = false; });
+}, TAPE_MS).unref();
 
 // ── HTTP ──────────────────────────────────────────────────────────────────
 
@@ -396,6 +456,24 @@ async function handle(req, res) {
       log(`futures ${symbol} failed:`, error?.message || error);
       return send(res, 502, { error: 'The data provider did not answer for this underlying.' });
     }
+  }
+
+  if (p === '/api/flow') {
+    if (!state.ready) return send(res, 503, { error: state.lastError?.message ?? 'The data provider is still starting.' }, 'application/json', { 'Retry-After': '2' });
+    // A source read over the network is swept for the board; asking here counts as looking.
+    boardAskedAt = Date.now();
+    if (desk.style !== 'modelled') void sweepFutures();
+    const asked = Number(url.searchParams.get('until'));
+    return sendPayload(req, res, new Payload(JSON.stringify(await desk.totals(currentSession(), Number.isSafeInteger(asked) && asked > 0 ? asked : Infinity))));
+  }
+  const flow = p.match(/^\/api\/flow\/([A-Za-z0-9&._-]{1,40})(\/stream)?$/);
+  if (flow) {
+    const u = bySymbol.get(flow[1].toUpperCase());
+    if (!u) return send(res, 404, { error: 'Unknown underlying.' });
+    if (!state.ready) return send(res, 503, { error: state.lastError?.message ?? 'The data provider is still starting.' }, 'application/json', { 'Retry-After': '2' });
+    boardAskedAt = Date.now();
+    if (flow[2] && req.method === 'GET') return (await openTape(req, res, u)) ? undefined : send(res, 503, { error: 'Too many pages are open.' });
+    return sendPayload(req, res, new Payload(JSON.stringify(await desk.snapshot(u, currentSession()))));
   }
 
   if (p === '/underlyings.json') return serveFile(req, res, path.join(ROOT, 'public/underlyings.json'), 'public, max-age=3600');

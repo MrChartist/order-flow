@@ -7,7 +7,7 @@
   border: 1px solid var(--tool-line); border-radius: 999px; background: var(--tool-raise); color: var(--text); font-size: 12px; font-weight: 600; white-space: nowrap;
 }
 .ui-flow .mf-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 6%, var(--tool-raise)); }
-.ui-flow .mf-btn.is-on { background: var(--text); border-color: var(--text); color: var(--surface-raised); }
+.ui-flow .mf-btn.is-on, .ui-flow .mf-btn.is-on:hover:not(:disabled) { background: var(--text); border-color: var(--text); color: var(--surface-raised); }
 .ui-flow .mf-btn:disabled { opacity: 0.45; cursor: default; }
 .ui-flow .mf-find { width: 32px; padding: 0; }
 .ui-flow .mf-star { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--text-muted); }

@@ -58,6 +58,15 @@
  * @property {number|null} prevOi     Its previous session's closing open interest.
  * @property {FuturesCandle[]} candles The session's 1-minute candles, ascending.
  *
+ * @typedef {Object} TapeSink         Where a streaming provider puts what it hears (server/flow/desk.mjs).
+ * @property {(date: string) => void} session     A session begins: what was held is dropped.
+ * @property {(symbol: string, at: number, price: number, units: number, side: -1|0|1) => void} print
+ *           A trade: 1 at the ask, -1 at the bid, 0 when nothing says.
+ * @property {(symbol: string, book: { at: number, bids: Array<[number, number, number]>, asks: Array<[number, number, number]> }) => void} book
+ *           The order book: [price, units, orders] a level, best first; orders 0 when unknown.
+ * @property {() => object} save                  What is worth keeping on disk, and
+ * @property {(held: object) => void} load        putting it back after a restart.
+ *
  * @typedef {Object} Provider
  * @property {string} id                         'demo', 'upstox', ...
  * @property {string} label                      Shown in the page's status line: 'Demo market', 'Upstox'.
@@ -69,6 +78,10 @@
  * @property {(u: Underlying, session: string) => Promise<FuturesMonth[]>} futures
  *           The futures months listed on or after `session`, nearest first (at most three).
  *           An empty array means the underlying has no future.
+ * @property {(sink: TapeSink) => void} [tape]    For a source that sees trades: called once, before init. Give the sink each near future's trades and books as they come.
+ * @property {(u: Underlying) => void} [focus]    Called every moment a page has the name's tape open: a chance to ask for a deeper book.
+ * @property {(u: Underlying, session: string) => Promise<{ prevOi: number|null, candles: FuturesCandle[] }|null>} [tapePath]
+ *           For a replay only: the near future's whole session, minutes still to come included, so trades can be modelled between its closes.
  * @property {() => Promise<void>} [beforeBuild]  Called before each minute's build: read quotes in batches here, answer optionChain from them.
  */
 export {};

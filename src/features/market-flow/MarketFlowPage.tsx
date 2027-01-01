@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '@/components/chrome/PageBar.css';
 import { ThemeToggle } from '@/components/chrome/ThemeToggle';
 import { applyTheme } from '@/lib/applyTheme';
@@ -18,6 +18,7 @@ import { FlowScreener } from './FlowScreener';
 import { FlowSearch } from './FlowSearch';
 import { FlowStatus } from './FlowStatus';
 import { FlowTimeline } from './FlowTimeline';
+import { useDeskSymbol } from '../flow-desk/deskPrefs';
 import { DEFAULT_FLOW_SETTINGS, type FlowSettings, type FlowWindow } from './marketFlowModel';
 import { inUniverse, loadUniverse, saveUniverse, type FlowUniverse } from './nifty50';
 import { useMarketFlow } from './useMarketFlow';
@@ -32,6 +33,8 @@ import { useWatchlist } from './watchlist';
 import '@/styles/oi-design-tokens.css';
 import './market-flow.css';
 import './flow-tools.css';
+// With the page's own, not the desk's script: the build slims one sheet, not one per chunk.
+import '../flow-desk/flow-desk.css';
 import '../underlying/pages-finish.css';
 
 /**
@@ -41,7 +44,8 @@ import '../underlying/pages-finish.css';
  * of small tiles ranked by the move and one or two large cards. Hovering a
  * tile lights its line and opens its detail; hovering a line lights its tile.
  *
- * Around the board: the same names as a table (Screener), the market's options
+ * Around the board: one name's order flow (Flow desk: footprint, depth map,
+ * profiles, book and tape), the same names as a table (Screener), the market's options
  * (Options), breadth and the session's moments (Radar), a time machine under all three, a search on Ctrl/⌘ K, and
  * one name in full (FlowDetail) from any of them.
  *
@@ -52,9 +56,12 @@ import '../underlying/pages-finish.css';
  * at never is.
  */
 
+/** Fetched when it is first opened: the board does not wait for it. */
+const FlowDesk = lazy(() => import('../flow-desk/FlowDesk').then(module => ({ default: module.FlowDesk })));
+
 const CHART = { named: DEFAULT_FLOW_SETTINGS.named, lines: DEFAULT_FLOW_SETTINGS.lines };
-type View = 'board' | 'screener' | 'options' | 'radar';
-const VIEWS = ['board', 'screener', 'options', 'radar'] as const;
+type View = 'board' | 'desk' | 'screener' | 'options' | 'radar';
+const VIEWS = ['board', 'desk', 'screener', 'options', 'radar'] as const;
 const WINDOWS: Array<{ value: FlowWindow; label: string; title: string }> = [
   { value: 'day', label: 'Day', title: 'Since the previous close' },
   { value: '1h', label: '1h', title: 'Over the last hour' },
@@ -109,8 +116,10 @@ export function MarketFlowPage({ universe }: MarketFlowPageProps) {
   const watchlist = useWatchlist();
   const [detail, setDetail] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  const [deskSymbol, setDeskSymbol] = useDeskSymbol();
   const openDetail = useCallback((symbol: string) => { setSearching(false); setDetail(symbol); }, []);
-  const actions = useMemo(() => ({ openDetail }), [openDetail]);
+  const openDesk = useCallback((symbol: string) => { setSearching(false); setDetail(null); setDeskSymbol(symbol); setView('desk'); }, [setDeskSymbol, setView]);
+  const actions = useMemo(() => ({ openDetail, openDesk }), [openDetail, openDesk]);
   const [alerts, setAlerts] = useRemembered<boolean>('orderFlow:alerts:v1', asBoolean, false);
   const askAlerts = async (on: boolean) => {
     if (on && typeof Notification !== 'undefined' && Notification.permission === 'default') await Notification.requestPermission().catch(() => 'denied');
@@ -131,7 +140,7 @@ export function MarketFlowPage({ universe }: MarketFlowPageProps) {
   // The figure on the Radar tab: what is new, not the day's pile.
   const recent = useMemo(() => { const from = (cut ?? liveEdge ?? 0) - 15 * 60_000; return signals.filter(signal => signal.at > from).length; }, [signals, cut, liveEdge]);
   const views = (
-    <CapsuleSegmented<View> options={[{ value: 'board', label: 'Board' }, { value: 'screener', label: 'Screener' }, { value: 'options', label: 'Options', title: 'Unusual option activity across the market' }, { value: 'radar', label: 'Radar', count: recent || undefined, title: 'Moments in the last 15 minutes' }]}
+    <CapsuleSegmented<View> options={[{ value: 'board', label: 'Board' }, { value: 'desk', label: 'Flow desk', title: 'Footprint, depth, profiles and the tape of one name' }, { value: 'screener', label: 'Screener' }, { value: 'options', label: 'Options', title: 'Unusual option activity across the market' }, { value: 'radar', label: 'Radar', count: recent || undefined, title: 'Moments in the last 15 minutes' }]}
       value={view} onChange={setView} ariaLabel="View" groupId="flow-view" size="page" className="ui-flow-views" />
   );
   const windows = <CapsuleSegmented options={WINDOWS} value={win} onChange={setWin} ariaLabel="Window" groupId="flow-window" size="page" className="ui-flow-window" />;
@@ -155,7 +164,13 @@ export function MarketFlowPage({ universe }: MarketFlowPageProps) {
         <h1 className="is-visually-hidden">Order Flow</h1>
         <section className="ui-pagebar oi-design ui-flow-pagebar" aria-label="Workspace controls">{BRAND}<div className="ui-pagebar__actions">{pageActions}</div></section>
         {!fits && <div className="mf-tools">{views}{windows}</div>}
-        {view === 'board' || !flow ? <FlowBoard key={scope} flow={flow} settings={CHART} layout={layout} status={status} samples={SAMPLED.has(read.provider?.id ?? '')} /> : (
+        {view === 'board' || !flow ? <FlowBoard key={scope} flow={flow} settings={CHART} layout={layout} status={status} samples={SAMPLED.has(read.provider?.id ?? '')} /> : view === 'desk' ? (
+          <div className="mf-board mf-sheet is-desk">
+            <Suspense fallback={<p className="mf-panel__none" role="status">Opening the desk…</p>}>
+              <FlowDesk flow={flow} market={market} cut={cut} symbol={deskSymbol} onSymbol={setDeskSymbol} onFind={() => setSearching(true)} layout={fits ? 'desktop' : phone ? 'phone' : 'tablet'} />
+            </Suspense>
+          </div>
+        ) : (
           <div className="mf-board mf-sheet">
             <div className="mf-sheet__status">{status}</div>
             {view === 'screener' ? <FlowScreener flow={flow} onOpen={openDetail} /> : view === 'options' ? market && <FlowOptions flow={flow} market={market} past={cut != null} onOpen={openDetail} />
@@ -164,7 +179,7 @@ export function MarketFlowPage({ universe }: MarketFlowPageProps) {
         )}
         {open != null && liveEdge != null && <FlowTimeline open={open} edge={liveEdge} cut={cut} onCut={setCut} />}
         {flow && detail && <FlowDetail flow={flow} symbol={detail} signals={signals} onOpen={openDetail} onClose={() => setDetail(null)} />}
-        {flow && searching && <FlowSearch stocks={flow.stocks} watchlist={watchlist} onPick={openDetail} onClose={() => setSearching(false)} />}
+        {flow && searching && <FlowSearch stocks={flow.stocks} watchlist={watchlist} onPick={view === 'desk' ? openDesk : openDetail} onClose={() => setSearching(false)} />}
       </div>
     </FlowActionsContext.Provider>
   );

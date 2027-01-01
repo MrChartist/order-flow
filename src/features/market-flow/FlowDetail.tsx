@@ -7,6 +7,7 @@ import { marketSessionBounds } from '@/lib/marketSession';
 import { useRememberedChoice } from '@/lib/remembered';
 import { fmtPrice } from '@/utils/formatters';
 import { chartLink } from './chartLink';
+import { useFlowActions } from './flowActions';
 import { useFullSeries } from './feed';
 import { buildUpText, ChangeText, DotMeter, signedText } from './FlowParts';
 import { clockOf, compactUnits, levelText, type FlowStock, type MarketFlow } from './marketFlowModel';
@@ -41,8 +42,10 @@ interface FlowDetailProps {
 /** One name in full, over the board; the same as a page of its own is FlowChartPage. */
 export function FlowDetail({ flow, symbol, signals, onOpen, onClose }: FlowDetailProps) {
   const ref = useDialog<HTMLDivElement>(true, onClose, { initialFocus: 'container' });
+  const actions = useFlowActions();
   const tools = (
     <>
+      {actions && <button type="button" className="mf-btn mf-detail__desk" title="Footprint, depth map, profiles and the tape" onClick={() => actions.openDesk(symbol)}>Flow desk</button>}
       <a className="mf-popup__tool" href={chartLink(symbol)} target="_blank" rel="noreferrer" aria-label="Open the chart in its own tab" title="Open the chart in its own tab"><ArrowSquareOutIcon size={16} aria-hidden="true" /></a>
       <button type="button" className="mf-popup__tool" aria-label="Close" onClick={onClose}><XIcon size={16} /></button>
     </>

@@ -6,6 +6,7 @@ import { applyTheme } from '@/lib/applyTheme';
 import { marketSessionBounds } from '@/lib/marketSession';
 import { readRemembered, oneOf } from '@/lib/remembered';
 import type { Underlying } from '@/lib/underlyings';
+import { deskLink } from '../flow-desk/deskLink';
 import { chartInAddress, chartLink } from './chartLink';
 import { FlowDetailBody } from './FlowDetail';
 import { FlowSearch } from './FlowSearch';
@@ -64,6 +65,7 @@ export function FlowChartPage({ universe, symbol: asked }: { universe: Underlyin
     <>
       <button type="button" className="mf-popup__tool" onClick={() => setSearching(true)} disabled={!flow} aria-label="Find a stock or index" title="Find a stock or index (Ctrl K or /)"><MagnifyingGlassIcon size={16} aria-hidden="true" /></button>
       <ThemeToggle onChange={theme => applyTheme(theme)} size="md" className="ui-flow-theme" />
+      <a className="mf-btn" href={deskLink(symbol)}>Flow desk</a>
       <a className="mf-btn" href={window.location.pathname}>Board</a>
     </>
   );

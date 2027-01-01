@@ -14,6 +14,7 @@ const DISCONNECT = {
 };
 
 const price = value => Math.round(value * 100) / 100;
+const traded = level => level[0] > 0 && level[1] > 0;
 
 /** Every packet in one message, as plain objects. Unknown or short packets are skipped. */
 export function parsePackets(data) {
@@ -39,6 +40,10 @@ export function parsePackets(data) {
         packet.oi = p.readUInt32LE(34);
         packet.bid = price(p.readFloatLE(62 + 12));
         packet.ask = price(p.readFloatLE(62 + 16));
+        // Five levels a side, 20 bytes each: both quantities, both order counts, both prices.
+        const levels = [0, 1, 2, 3, 4].map(i => 62 + i * 20);
+        packet.bids = levels.map(l => [price(p.readFloatLE(l + 12)), p.readUInt32LE(l), p.readUInt16LE(l + 8)]).filter(traded);
+        packet.asks = levels.map(l => [price(p.readFloatLE(l + 16)), p.readUInt32LE(l + 4), p.readUInt16LE(l + 10)]).filter(traded);
       }
       out.push(packet);
     } else if (code === 5 && size >= 12) out.push({ ...head, oi: p.readUInt32LE(8) });
@@ -123,4 +128,97 @@ export function createDhanFeed({ credentials, groups, onPacket, onState, url = '
   watchdog = setInterval(() => { if (socket?.readyState === 1 && Date.now() - lastMessage > 45_000) socket.close(); }, 15_000);
   watchdog.unref?.();
   return { stop() { stopped = true; clearInterval(watchdog); socket?.close(); } };
+}
+
+// ── Twenty levels of the book ───────────────────────────────────────────────
+
+/**
+ * The packets of Dhan's 20-level depth feed (NSE only): one for the bids (41),
+ * one for the asks (51), each level 16 bytes: price as a double, quantity,
+ * orders. The layout is that of Dhan's own Python client (dhanhq 2.3,
+ * fulldepth.py); it has not been run against a live account yet.
+ */
+export function parseDepth(data) {
+  const b = Buffer.from(data.buffer ?? data, data.byteOffset ?? 0, data.byteLength);
+  const out = [];
+  let at = 0;
+  while (at + 12 <= b.length) {
+    const size = b.readUInt16LE(at);
+    if (size < 12 || at + size > b.length) break;
+    const code = b[at + 2];
+    const head = { code, segment: b[at + 3], id: b.readUInt32LE(at + 4) };
+    if (code === 41 || code === 51) {
+      const levels = [];
+      for (let l = at + 12; l + 16 <= at + size; l += 16) levels.push([price(b.readDoubleLE(l)), b.readUInt32LE(l + 8), b.readUInt32LE(l + 12)]);
+      out.push({ ...head, side: code === 41 ? 'bids' : 'asks', levels: levels.filter(traded) });
+    }
+    at += size;
+  }
+  return out;
+}
+
+const DEPTH_URL = 'wss://depth-api-feed.dhan.co/twentydepth';
+/** Names followed at once, and how long the connection is kept after the last one was asked for. */
+const DEPTH_MOST = 10;
+const DEPTH_IDLE_MS = 5 * 60_000;
+
+/**
+ * Twenty levels for the names someone has open. The connection is made when
+ * the first is asked for and dropped when nobody has asked for a while, as it
+ * counts against the account's few.
+ */
+export function createDepthFeed({ credentials, onBook, onState = () => {}, url = DEPTH_URL }) {
+  const wanted = new Map(); // `segment:id` → [segment, id]
+  const books = new Map();
+  let socket = null;
+  let askedAt = 0;
+  let waitUntil = 0;
+  let failures = 0;
+  const ask = list => socket.send(JSON.stringify({ RequestCode: 23, InstrumentCount: list.length, InstrumentList: list.map(([segment, id]) => ({ ExchangeSegment: segment, SecurityId: String(id) })) }));
+
+  function connect() {
+    if (socket || !wanted.size || Date.now() < waitUntil) return;
+    const { clientId, token } = credentials();
+    const mine = new WebSocket(`${url}?${new URLSearchParams({ token, clientId, authType: '2' })}`);
+    mine.binaryType = 'arraybuffer';
+    socket = mine;
+    mine.onopen = () => { if (mine === socket) ask([...wanted.values()]); };
+    mine.onmessage = event => {
+      if (typeof event.data === 'string') return;
+      failures = 0;
+      for (const { segment, id, side, levels } of parseDepth(event.data)) {
+        const key = `${segment}:${id}`;
+        const book = books.get(key) ?? { bids: [], asks: [] };
+        book[side] = levels;
+        books.set(key, book);
+        if (book.bids.length && book.asks.length) onBook(segment, id, book);
+      }
+    };
+    // The error may quote the address, which holds the token.
+    mine.onerror = () => {};
+    mine.onclose = () => {
+      if (mine !== socket) return;
+      socket = null;
+      waitUntil = Date.now() + Math.min(15 * 60_000, 30_000 * 2 ** failures++);
+      onState('closed');
+    };
+  }
+
+  const timer = setInterval(() => {
+    if (Date.now() - askedAt > DEPTH_IDLE_MS) { wanted.clear(); books.clear(); const open = socket; socket = null; open?.close(); } else connect();
+  }, 15_000);
+  timer.unref?.();
+  return {
+    follow(segment, id) {
+      const key = `${segment}:${id}`;
+      askedAt = Date.now();
+      const isNew = !wanted.has(key);
+      wanted.delete(key);
+      wanted.set(key, [segment, id]);
+      while (wanted.size > DEPTH_MOST) wanted.delete(wanted.keys().next().value);
+      if (!socket) connect();
+      else if (isNew && socket.readyState === 1) ask([[segment, id]]);
+    },
+    stop() { clearInterval(timer); const open = socket; socket = null; open?.close(); },
+  };
 }

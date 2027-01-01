@@ -8,10 +8,12 @@
 import { combineMonths, packSeries } from '../src/lib/futuresSeries.ts';
 
 export class FuturesBoard {
-  constructor({ universe, provider, workers = 8 }) {
+  constructor({ universe, provider, workers = 8, onRead = null }) {
     this.universe = universe;
     this.provider = provider;
     this.workers = workers;
+    /** Told of each name's months as they are read. */
+    this.onRead = onRead;
     this.session = '';
     this.version = 0;
     this.held = new Map(); // symbol → { version, mark, packed }
@@ -36,6 +38,7 @@ export class FuturesBoard {
         const u = this.universe[cursor++];
         try {
           const months = await this.provider.futures(u, session);
+          this.onRead?.(u.symbol, months, session);
           const series = combineMonths(u.symbol, months);
           const end = series?.candles.at(-1);
           const mark = series ? `${series.candles.length}|${end?.at}|${end?.close}|${end?.oi}|${series.months.length}` : 'none';

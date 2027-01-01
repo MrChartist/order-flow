@@ -110,6 +110,14 @@ export function createRecordedProvider(universe, options = {}) {
       const at = now();
       return (day.futures[u.symbol] ?? []).map(month => ({ ...month, candles: month.candles.filter(c => c.at + MINUTE <= at) }));
     },
+
+    /** The near future's whole session, so trades can be modelled between its closes (server/flow/model.mjs). */
+    async tapePath(u, session) {
+      const near = session === day.date ? day.futures[u.symbol]?.[0] : null;
+      if (!near?.candles?.length) return null;
+      const open = openOf(day.date);
+      return { prevOi: near.prevOi, candles: near.candles.filter(candle => candle.at >= open && candle.at < open + SESSION_MINUTES * MINUTE) };
+    },
   };
   return provider;
 }
